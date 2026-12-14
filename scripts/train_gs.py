@@ -108,7 +108,7 @@ def _read_colmap_points3d(sparse_dir: Path) -> tuple[torch.Tensor, torch.Tensor]
     return None
 
 
-def _init_points(scene: Scene, train_cams: list[Camera], num_random: int = 20000) -> tuple[torch.Tensor, torch.Tensor, float]:
+def _init_points(scene: Scene, train_cams: list[Camera], num_random: int = 50000) -> tuple[torch.Tensor, torch.Tensor, float]:
     """Load sparse 3D points if available or sample points inside camera frustums."""
     cam_centers = []
     for c in train_cams:
@@ -154,12 +154,12 @@ def _init_points(scene: Scene, train_cams: list[Camera], num_random: int = 20000
     med_dist = float(focus_dists.median().item())
     if not math.isfinite(med_dist) or med_dist <= 0.1:
         med_dist = max(scene_scale * 2.0, 10.0)
-    scene_scale = max(scene_scale, med_dist * 0.25)
+    scene_scale = max(scene_scale, med_dist * 0.5)
 
     per_cam = max(1, num_random // len(train_cams))
     xyz_list, rgb_list = [], []
     z_min = max(0.2, 0.35 * med_dist)
-    z_max = max(z_min * 2.0, 2.5 * med_dist)
+    z_max = max(z_min * 2.0, 4.0 * med_dist)
     for cam in train_cams:
         img = _load_rgb(cam.image_path, (cam.width, cam.height))
         u = torch.randint(0, cam.width, (per_cam,))
