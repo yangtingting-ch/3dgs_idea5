@@ -366,10 +366,10 @@ def train_scene(
     gs_model = GaussianModel.from_ckpt(ckpt_path, device=device)
     gs_model.save_ply(ply_path)
 
-    # Evaluate test PSNR
+    # Evaluate test PSNR and sampled train PSNR
     psnrs = []
+    train_psnrs = []
     with torch.no_grad():
-        colors = torch.cat([splats["sh0"], splats["shN"]], dim=1)
         for cam in test_cams:
             gt = _load_rgb(cam.image_path, (cam.width, cam.height)).to(device)
             renders, _, _ = rasterization(
@@ -392,6 +392,27 @@ def train_scene(
             mse = F.mse_loss(pred, gt).item()
             psnr = -10.0 * math.log10(max(mse, 1e-10))
             psnrs.append(psnr)
+        for cam in train_cams[:10]:
+            gt = _load_rgb(cam.image_path, (cam.width, cam.height)).to(device)
+            renders, _, _ = rasterization(
+                means=gs_model.means,
+                quats=gs_model.quats,
+                scales=gs_model.scales,
+                opacities=gs_model.opacities,
+                colors=gs_model.sh,
+                viewmats=cam.viewmat.to(device)[None],
+                Ks=cam.K.to(device)[None],
+                width=cam.width,
+                height=cam.height,
+                sh_degree=sh_degree,
+                backgrounds=None,
+                render_mode="RGB",
+                rasterize_mode="classic",
+                packed=True,
+            )
+            pred = renders[0].clamp(0.0, 1.0)
+            mse = F.mse_loss(pred, gt).item()
+            train_psnrs.append(-10.0 * math.log10(max(mse, 1e-10)))
 
     metrics = {
         "dataset": dataset,
@@ -399,6 +420,7 @@ def train_scene(
         "max_steps": max_steps,
         "downscale": eff_downscale,
         "num_gaussians": gs_model.num_gaussians,
+        "train_psnr": float(np.mean(train_psnrs)) if train_psnrs else 0.0,
         "test_psnr": float(np.mean(psnrs)) if psnrs else 0.0,
         "test_psnrs": {c.name: float(p) for c, p in zip(test_cams, psnrs)},
         "train_seconds": float(elapsed),
@@ -408,7 +430,7 @@ def train_scene(
     }
     with open(metrics_path, "w", encoding="utf-8") as f:
         json.dump(metrics, f, indent=2)
-    print(f"[DONE] {dataset}/{base_scene}: N={gs_model.num_gaussians}, test_psnr={metrics['test_psnr']:.2f} dB, time={elapsed:.1f}s")
+    print(f"[DONE] {dataset}/{base_scene}: N={gs_model.num_gaussians}, train_psnr={metrics['train_psnr']:.2f} dB, test_psnr={metrics['test_psnr']:.2f} dB, time={elapsed:.1f}s")
     return metrics
 
 
