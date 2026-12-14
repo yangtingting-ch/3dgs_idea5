@@ -1,0 +1,21 @@
+# Actual dataset root paths under ${IFSEG_DATA} (/data/datasets/3dgs_dataset)
+datasets:
+  spinnerf:
+    root: "${IFSEG_DATA}/spinnerf/spinnerf_dataset"
+    enabled: true
+  nvos:
+    root: "${IFSEG_DATA}/nvos/llff"
+    llff_root: "${IFSEG_DATA}/nerf_llff_data/nerf_llff_data"
+    nvos_3dgs_root: "${IFSEG_DATA}/nvos_3dgs/nvos"
+    enabled: true
+  lerf_mask:
+    root: "${IFSEG_DATA}/lerf_mask/data/lerf_mask"
+    checkpoint_root: "${IFSEG_DATA}/lerf_mask/checkpoint/lerf_mask"
+    lerf_ovs_root: "${IFSEG_DATA}/lerf_ovs/lerf_ovs"
+    enabled: true
+  replica:
+    root: "${IFSEG_DATA}/replica"
+    enabled: false  # Missing on server; skipped per user decision
+  scannetpp:
+    root: "${IFSEG_DATA}/scannetpp"
+    enabled: false  # Optional, requires access; skipped per user decision

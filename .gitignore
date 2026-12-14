@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+build/
+dist/
+
+# Project data, caches, checkpoints, experiments, third-party
+data/
+experiments/
+checkpoints/
+third_party/
+*.pt
+*.pth
+*.ply
+*.log
+.env
+
+# OS / Editor
+.DS_Store
+.vscode/
+.idea/
