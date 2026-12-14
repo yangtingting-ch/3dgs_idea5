@@ -22,8 +22,9 @@
   - `https://download.pytorch.org/whl/cu121/` -> 200
   - `https://github.com` -> 200
   - `https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_large.pt` -> 200
-- 远程 GitHub SSH（`ssh -T git@github.com`）：待用户将远程生成的 Deploy Key 公钥（`/data/ytt/.ssh/id_ed25519.pub`）添加到 GitHub 仓库。
-- 远程目录状态：`/data/ytt/idea5` 存在且为空目录；`/data/ytt/idea5_cache` 尚未创建。
+- 远程 GitHub SSH（`ssh -T git@github.com`）：已通过 Deploy Key 方案打通（只读）。
+- 远程目录状态：`/data/ytt/idea5` 已克隆仓库；`/data/ytt/idea5_cache` 已创建（含 `gs/`、`teacher/`、`checkpoints/`）。
+- 说明：服务器未设置 `CUDA_DEVICE_ORDER=PCI_BUS_ID` 时，PyTorch 默认按算力排序（如 `nvidia-smi` 第 4 号位对应设备名在训练日志中显示为 RTX 3080 或 4090 D 取决于索引顺序；后续基准延迟测试建议显式设置 `CUDA_DEVICE_ORDER=PCI_BUS_ID` 并选中 RTX 4090）。
 
 ## 数据盘点（`/data/datasets/3dgs_dataset`）
 
@@ -71,3 +72,34 @@
 - **Click-Gaussian**（ECCV 2024, arXiv:2407.11793）：`https://seokhunchoi.github.io/Click-Gaussian/`
 - **VCAR**（2026）：`https://github.com/DDKK0526/VCAR`
 - **DivAS**（arXiv:2601.04860, 2026）：待补充官方开源链接（若发布）
+
+## 3DGS 重建与 PSNR 记录（Task 1）
+
+全部 20 个基础场景已使用 `scripts/train_gs.py`（gsplat `classic` 光栅化、`MCMCStrategy(cap_max=600000)`、30,000 步）重建并保存至 `$IFSEG_CACHE/gs/<dataset>/<scene>/`（`point_cloud.ply`、`ckpts/ckpt_29999.pt`、`metrics.json`）。
+
+> [!NOTE]
+> - **SPIn-NeRF 的 `test_psnr` 说明**：SPIn-NeRF 数据集的 `valid.txt` 是“**移除目标物体后**”采集的背景视角，而 `train.txt` 是含目标物体的训练视角，因此 3DGS 在 `valid.txt` 视角上对比移除物体后的 RGB 图像时 PSNR 较低（15.1–21.2 dB），但同一视角下的真值分割掩码 `instances/*.ptz` 与 3DGS 渲染中的物体**像素级对齐**（已通过 `show_scene.py` 叠加图确认）。下表同时列出训练集采样 10 视角的 `train_psnr` 作为重建质量参考。
+> - **NVOS 分辨率说明**：除 `fern`（993×744，`downscale=1`）外，其余 LLFF 场景原始分辨率约 4000×3000，训练与评测采用 `downscale=4`（约 1000×750）；`horns_center` 与 `horns_left` 共用 `nvos/horns` 重建模型。
+
+| 数据集 | 场景 | 高斯数 `N` | Downscale | Train PSNR (dB) | Test PSNR (dB) | 耗时 | 实际 GPU |
+|---|---|---:|---:|---:|---:|---:|---|
+| `spinnerf` | `1` | 600,000 | 1 | 23.89 | 15.11 | 704.5s | NVIDIA GeForce RTX 4090 |
+| `spinnerf` | `2` | 600,000 | 1 | 22.63 | 18.64 | 789.1s | NVIDIA GeForce RTX 3080 |
+| `spinnerf` | `3` | 600,000 | 1 | 22.34 | 16.39 | 853.9s | NVIDIA GeForce RTX 3080 |
+| `spinnerf` | `4` | 600,000 | 1 | 29.51 | 19.52 | 836.7s | NVIDIA GeForce RTX 3080 |
+| `spinnerf` | `7` | 600,000 | 1 | 26.41 | 19.62 | 837.6s | NVIDIA GeForce RTX 3080 |
+| `spinnerf` | `9` | 600,000 | 1 | 25.96 | 20.02 | 839.4s | NVIDIA GeForce RTX 3080 |
+| `spinnerf` | `10` | 600,000 | 1 | 23.60 | 19.46 | 975.1s | NVIDIA GeForce RTX 3080 |
+| `spinnerf` | `12` | 600,000 | 1 | 20.25 | 15.19 | 820.4s | NVIDIA GeForce RTX 3080 |
+| `spinnerf` | `book` | 600,000 | 1 | 29.07 | 21.21 | 790.8s | NVIDIA GeForce RTX 3080 |
+| `spinnerf` | `trash` | 600,000 | 1 | 27.87 | 20.19 | 845.7s | NVIDIA GeForce RTX 3080 |
+| `nvos` | `fern` | 600,000 | 1 | 35.42 | 28.32 | 986.6s | NVIDIA GeForce RTX 3080 |
+| `nvos` | `flower` | 600,000 | 4 | 33.29 | 27.47 | 962.4s | NVIDIA GeForce RTX 3080 |
+| `nvos` | `fortress` | 600,000 | 4 | 36.74 | 30.23 | 990.9s | NVIDIA GeForce RTX 3080 |
+| `nvos` | `horns` | 600,000 | 4 | 32.03 | 27.08 | 963.2s | NVIDIA GeForce RTX 3080 |
+| `nvos` | `leaves` | 600,000 | 4 | 24.51 | 20.20 | 862.6s | NVIDIA GeForce RTX 3080 |
+| `nvos` | `orchids` | 600,000 | 4 | 29.08 | 19.85 | 1073.2s | NVIDIA GeForce RTX 3080 |
+| `nvos` | `trex` | 600,000 | 4 | 34.42 | 31.49 | 1008.0s | NVIDIA GeForce RTX 3080 |
+| `lerf_mask` | `figurines` | 600,000 | 1 | 28.76 | 24.69 | 913.2s | NVIDIA GeForce RTX 3080 |
+| `lerf_mask` | `ramen` | 600,000 | 1 | 28.60 | 30.13 | 987.6s | NVIDIA GeForce RTX 3080 |
+| `lerf_mask` | `teatime` | 600,000 | 1 | 31.65 | 27.04 | 925.1s | NVIDIA GeForce RTX 3080 |
