@@ -135,10 +135,31 @@ def _init_points(scene: Scene, train_cams: list[Camera], num_random: int = 20000
             xyz, rgb = pts
             return xyz, rgb, scene_scale
 
-    # Frustum sampling for datasets without COLMAP points3D (e.g. SPIn-NeRF)
-    # Sample rays from random training cameras with log-uniform depth in [0.5, 4 * scene_scale]
+    # Frustum sampling for datasets without COLMAP points3D (e.g. SPIn-NeRF):
+    # Estimate the scene focus point by intersecting training camera optical axes.
+    rays_o, rays_d = [], []
+    for c in train_cams:
+        R = c.viewmat[:3, :3]
+        t = c.viewmat[:3, 3]
+        o = -(R.T @ t)
+        d = R.T @ torch.tensor([0.0, 0.0, 1.0], dtype=torch.float32)
+        d = d / d.norm().clamp_min(1e-8)
+        rays_o.append(o)
+        rays_d.append(d)
+    eye3 = torch.eye(3, dtype=torch.float32)
+    A = sum(eye3 - torch.outer(d, d) for d in rays_d) + 1e-4 * eye3
+    b = sum((eye3 - torch.outer(d, d)) @ o for o, d in zip(rays_o, rays_d))
+    p_focus = torch.linalg.solve(A, b)
+    focus_dists = torch.stack([(p_focus - o).dot(d) for o, d in zip(rays_o, rays_d)])
+    med_dist = float(focus_dists.median().item())
+    if not math.isfinite(med_dist) or med_dist <= 0.1:
+        med_dist = max(scene_scale * 2.0, 10.0)
+    scene_scale = max(scene_scale, med_dist * 0.25)
+
     per_cam = max(1, num_random // len(train_cams))
     xyz_list, rgb_list = [], []
+    z_min = max(0.2, 0.35 * med_dist)
+    z_max = max(z_min * 2.0, 2.5 * med_dist)
     for cam in train_cams:
         img = _load_rgb(cam.image_path, (cam.width, cam.height))
         u = torch.randint(0, cam.width, (per_cam,))
@@ -147,7 +168,7 @@ def _init_points(scene: Scene, train_cams: list[Camera], num_random: int = 20000
         fx, fy = cam.K[0, 0], cam.K[1, 1]
         cx, cy = cam.K[0, 2], cam.K[1, 2]
         dirs_cam = torch.stack([(u.float() - cx) / fx, (v.float() - cy) / fy, torch.ones(per_cam)], dim=-1)
-        depth = torch.exp(torch.empty(per_cam).uniform_(math.log(max(0.5, 0.2 * scene_scale)), math.log(max(3.0, 2.5 * scene_scale))))
+        depth = torch.exp(torch.empty(per_cam).uniform_(math.log(z_min), math.log(z_max)))
         pts_cam = dirs_cam * depth[:, None]
         R = cam.viewmat[:3, :3]
         t = cam.viewmat[:3, 3]
@@ -301,7 +322,7 @@ def train_scene(
             rasterize_mode="classic",
             packed=True,
         )
-        pred = renders[0].clamp(0.0, 1.0)
+        pred = renders[0]
         l1 = F.l1_loss(pred, gt)
         ssim_val = _ssim(pred.permute(2, 0, 1)[None], gt.permute(2, 0, 1)[None])
         loss = 0.8 * l1 + 0.2 * (1.0 - ssim_val)
