@@ -53,4 +53,13 @@
 
 ## 开源基线与第三方仓库
 
-（待 Task 1 第 9 步补充。）
+- **SAM2**：`https://github.com/facebookresearch/sam2`（权重：`sam2.1_hiera_large.pt`）
+- **LUDVIG**（arXiv:2410.14462）：`https://github.com/naver/ludvig`
+- **FlashSplat**（ECCV 2024）：`https://github.com/florinshen/FlashSplat`
+- **SAGA / SegAnyGAussians**（AAAI 2025）：`https://github.com/Jumpat/SegAnyGAussians`
+- **B³-Seg**（arXiv:2602.17134 / CVPR 2026）：`https://github.com/sony/B3-Seg-project`
+- **Gaussian Grouping**（ECCV 2024）：`https://github.com/lkeab/gaussian-grouping`
+- **GaussianCut**（NeurIPS 2024）：`https://github.com/umangi-jain/gaussiancut`
+- **Click-Gaussian**（ECCV 2024, arXiv:2407.11793）：`https://seokhunchoi.github.io/Click-Gaussian/`
+- **VCAR**（2026）：`https://github.com/DDKK0526/VCAR`
+- **DivAS**（arXiv:2601.04860, 2026）：待补充官方开源链接（若发布）
