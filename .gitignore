@@ -8,10 +8,10 @@ build/
 dist/
 
 # Project data, caches, checkpoints, experiments, third-party
-data/
-experiments/
-checkpoints/
-third_party/
+/data/
+/experiments/
+/checkpoints/
+/third_party/
 *.pt
 *.pth
 *.ply
