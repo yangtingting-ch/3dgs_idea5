@@ -49,7 +49,15 @@
 
 ## 第三方 API 验证
 
-（待 Task 1 第 4 步环境安装后补充：`gsplat.rasterization` 签名与行为、`SAM2ImagePredictor` 特征形状及单图编码耗时。）
+- **环境版本**：Python `3.10.22`，PyTorch `2.5.0`（CUDA `12.4`，`mkl=2022.1.0`），`gsplat 1.5.3`，`third_party/sam2`（commit `2b90b9f5ceec907a1c18123530e92e794ad901a4`），权重 `$IFSEG_CACHE/checkpoints/sam2.1_hiera_large.pt`（857 MB）。
+- **`gsplat.rasterization` 验证**：
+  - 签名支持 `colors: Tensor`（任意通道数 `D`，`sh_degree=None` 时按 `[N, D]` 渲染，配合 `channel_chunk=32`），`rasterize_mode="classic"`，`backgrounds=None`（背景为 0）。
+  - 实测（`N=32, D=64, 64x64, sh_degree=None, backgrounds=None, classic`）：输出 `image` 形状 `[1, 64, 64, 64]`、`alpha` 形状 `[1, 64, 64, 1]`；`colors=0` 时输出全 0（`max_abs=0.0`）；反向传播验证 `x.grad` 总和 `92097.77` 等于 `64 * alpha.sum()`（`64 * 1439.0276 = 92097.77`）。
+  - `render_mode="RGB+ED"` 输出 `[1, H, W, 4]`，第 4 通道为期望深度。
+- **`SAM2ImagePredictor` 验证**（测试图：`spinnerf/1` `567x1008`）：
+  - `set_image` 后 `_features["image_embed"]` 形状为 `(1, 256, 64, 64)`（`float32`）。
+  - `_features["high_res_feats"]` 形状为 `[(1, 32, 256, 256), (1, 64, 128, 128)]`。
+  - 远程 GPU（`NVIDIA GeForce RTX 4090` 48GB，GPU 1，与他人的 `ritm_glom` 进程共享显卡）单张图编码耗时（5 次）：`mean=172.3 ms`（`min=152.1 ms, max=212.1 ms`）。
 
 ## 开源基线与第三方仓库
 

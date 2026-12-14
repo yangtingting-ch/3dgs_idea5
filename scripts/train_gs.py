@@ -108,7 +108,7 @@ def _read_colmap_points3d(sparse_dir: Path) -> tuple[torch.Tensor, torch.Tensor]
     return None
 
 
-def _init_points(scene: Scene, train_cams: list[Camera], num_random: int = 80000) -> tuple[torch.Tensor, torch.Tensor, float]:
+def _init_points(scene: Scene, train_cams: list[Camera], num_random: int = 20000) -> tuple[torch.Tensor, torch.Tensor, float]:
     """Load sparse 3D points if available or sample points inside camera frustums."""
     cam_centers = []
     for c in train_cams:
@@ -147,7 +147,7 @@ def _init_points(scene: Scene, train_cams: list[Camera], num_random: int = 80000
         fx, fy = cam.K[0, 0], cam.K[1, 1]
         cx, cy = cam.K[0, 2], cam.K[1, 2]
         dirs_cam = torch.stack([(u.float() - cx) / fx, (v.float() - cy) / fy, torch.ones(per_cam)], dim=-1)
-        depth = torch.exp(torch.empty(per_cam).uniform_(math.log(max(0.5, 0.2 * scene_scale)), math.log(max(5.0, 4.0 * scene_scale))))
+        depth = torch.exp(torch.empty(per_cam).uniform_(math.log(max(0.5, 0.2 * scene_scale)), math.log(max(3.0, 2.5 * scene_scale))))
         pts_cam = dirs_cam * depth[:, None]
         R = cam.viewmat[:3, :3]
         t = cam.viewmat[:3, 3]
@@ -264,7 +264,7 @@ def train_scene(
         optimizers["means"], gamma=0.01 ** (1.0 / max_steps)
     )
 
-    strategy = DefaultStrategy(verbose=False, absgrad=False, packed=False) if "packed" in DefaultStrategy.__init__.__code__.co_varnames else DefaultStrategy(verbose=False, absgrad=False)
+    strategy = DefaultStrategy(verbose=False, absgrad=False)
     strategy.check_sanity(splats, optimizers)
     strategy_state = strategy.initialize_state(scene_scale=scene_scale)
 
@@ -272,7 +272,8 @@ def train_scene(
     order = np.arange(len(train_cams))
     idx_ptr = len(order)
 
-    for step in tqdm(range(max_steps), desc=f"{dataset}/{base_scene}", mininterval=5.0):
+    pbar = tqdm(range(max_steps), desc=f"{dataset}/{base_scene}", mininterval=10.0)
+    for step in pbar:
         if idx_ptr >= len(order):
             np.random.shuffle(order)
             idx_ptr = 0
@@ -298,7 +299,7 @@ def train_scene(
             backgrounds=None,
             render_mode="RGB",
             rasterize_mode="classic",
-            packed=False,
+            packed=True,
         )
         pred = renders[0].clamp(0.0, 1.0)
         l1 = F.l1_loss(pred, gt)
@@ -312,7 +313,9 @@ def train_scene(
             opt.step()
             opt.zero_grad(set_to_none=True)
         means_sched.step()
-        strategy.step_post_backward(splats, optimizers, strategy_state, step, info, packed=False)
+        strategy.step_post_backward(splats, optimizers, strategy_state, step, info, packed=True)
+        if step % 3000 == 0:
+            pbar.set_postfix(N=int(splats["means"].shape[0]))
 
     elapsed = time.time() - t0
 
