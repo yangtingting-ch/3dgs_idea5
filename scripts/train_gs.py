@@ -14,7 +14,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 from gsplat import rasterization
-from gsplat.strategy import DefaultStrategy
+from gsplat.strategy import DefaultStrategy, MCMCStrategy
 from PIL import Image
 from plyfile import PlyData
 from tqdm import tqdm
@@ -154,12 +154,12 @@ def _init_points(scene: Scene, train_cams: list[Camera], num_random: int = 50000
     med_dist = float(focus_dists.median().item())
     if not math.isfinite(med_dist) or med_dist <= 0.1:
         med_dist = max(scene_scale * 2.0, 10.0)
-    scene_scale = max(scene_scale, med_dist * 0.5)
+    scene_scale = max(scene_scale, med_dist * 1.0)
 
     per_cam = max(1, num_random // len(train_cams))
     xyz_list, rgb_list = [], []
-    z_min = max(0.2, 0.35 * med_dist)
-    z_max = max(z_min * 2.0, 4.0 * med_dist)
+    z_min = max(1.0, 0.35 * med_dist)
+    z_max = max(z_min * 4.0, 8.0 * med_dist)
     for cam in train_cams:
         img = _load_rgb(cam.image_path, (cam.width, cam.height))
         u = torch.randint(0, cam.width, (per_cam,))
@@ -232,6 +232,8 @@ def train_scene(
     downscale: int = 1,
     seed: int = 0,
     sh_degree: int = 3,
+    strategy_name: str = "mcmc",
+    cap_max: int = 600000,
     force: bool = False,
 ) -> dict:
     """Train a 3DGS model for ``(dataset, scene_name)`` and save under ``$IFSEG_CACHE/gs``."""
@@ -262,7 +264,7 @@ def train_scene(
     test_cams = [_downscale_cam(c, eff_downscale) for c in scene.cameras_by_split("test")]
 
     device = "cuda"
-    train_imgs = [_load_rgb(c.image_path, (c.width, c.height)).to(device) for c in train_cams]
+    train_imgs_cpu = [(_load_rgb(c.image_path, (c.width, c.height)) * 255.0).byte() for c in train_cams]
     train_Ks = [c.K.to(device)[None] for c in train_cams]
     train_viewmats = [c.viewmat.to(device)[None] for c in train_cams]
 
@@ -285,9 +287,14 @@ def train_scene(
         optimizers["means"], gamma=0.01 ** (1.0 / max_steps)
     )
 
-    strategy = DefaultStrategy(verbose=False, absgrad=False)
-    strategy.check_sanity(splats, optimizers)
-    strategy_state = strategy.initialize_state(scene_scale=scene_scale)
+    if strategy_name == "mcmc":
+        strategy = MCMCStrategy(cap_max=cap_max, verbose=False)
+        strategy.check_sanity(splats, optimizers)
+        strategy_state = strategy.initialize_state()
+    else:
+        strategy = DefaultStrategy(verbose=False, absgrad=False)
+        strategy.check_sanity(splats, optimizers)
+        strategy_state = strategy.initialize_state(scene_scale=scene_scale)
 
     t0 = time.time()
     order = np.arange(len(train_cams))
@@ -302,15 +309,17 @@ def train_scene(
         idx_ptr += 1
 
         cam = train_cams[ci]
-        gt = train_imgs[ci]
+        gt = train_imgs_cpu[ci].to(device=device, dtype=torch.float32) / 255.0
         active_sh = min(step // 1000, sh_degree)
         colors = torch.cat([splats["sh0"], splats["shN"]], dim=1)
+        scales_act = torch.exp(splats["scales"])
+        opac_act = torch.sigmoid(splats["opacities"])
 
         renders, alphas, info = rasterization(
             means=splats["means"],
             quats=splats["quats"],
-            scales=torch.exp(splats["scales"]),
-            opacities=torch.sigmoid(splats["opacities"]),
+            scales=scales_act,
+            opacities=opac_act,
             colors=colors,
             viewmats=train_viewmats[ci],
             Ks=train_Ks[ci],
@@ -326,6 +335,8 @@ def train_scene(
         l1 = F.l1_loss(pred, gt)
         ssim_val = _ssim(pred.permute(2, 0, 1)[None], gt.permute(2, 0, 1)[None])
         loss = 0.8 * l1 + 0.2 * (1.0 - ssim_val)
+        if strategy_name == "mcmc":
+            loss = loss + 0.01 * opac_act.abs().mean() + 0.01 * scales_act.abs().mean()
 
         strategy.step_pre_backward(splats, optimizers, strategy_state, step, info)
         loss.backward()
@@ -334,7 +345,17 @@ def train_scene(
             opt.step()
             opt.zero_grad(set_to_none=True)
         means_sched.step()
-        strategy.step_post_backward(splats, optimizers, strategy_state, step, info, packed=True)
+        if strategy_name == "mcmc":
+            strategy.step_post_backward(
+                splats,
+                optimizers,
+                strategy_state,
+                step,
+                info,
+                lr=optimizers["means"].param_groups[0]["lr"],
+            )
+        else:
+            strategy.step_post_backward(splats, optimizers, strategy_state, step, info, packed=True)
         if step % 3000 == 0:
             pbar.set_postfix(N=int(splats["means"].shape[0]))
 
@@ -393,27 +414,53 @@ def train_scene(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Train 3DGS models with gsplat.")
-    parser.add_argument("--dataset", type=str, default="spinnerf", choices=["spinnerf", "nvos", "lerf_mask"])
+    parser.add_argument("--dataset", type=str, default="spinnerf", choices=["spinnerf", "nvos", "lerf_mask", "all"])
     parser.add_argument("--scene", type=str, default=None)
     parser.add_argument("--all", action="store_true", help="Train all scenes in the selected dataset")
     parser.add_argument("--max_steps", type=int, default=30000)
     parser.add_argument("--downscale", type=int, default=1)
+    parser.add_argument("--strategy", type=str, default="mcmc", choices=["mcmc", "default"])
+    parser.add_argument("--cap_max", type=int, default=600000)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--force", action="store_true")
     args = parser.parse_args()
 
-    if args.all:
-        seen = set()
-        for s in list_scenes(args.dataset):
-            base = "horns" if (args.dataset == "nvos" and s.startswith("horns")) else s
-            if base in seen:
-                continue
-            seen.add(base)
-            train_scene(args.dataset, s, max_steps=args.max_steps, downscale=args.downscale, seed=args.seed, force=args.force)
+    if args.dataset == "all":
+        datasets = ["spinnerf", "nvos", "lerf_mask"]
+    else:
+        datasets = [args.dataset]
+
+    if args.all or args.dataset == "all":
+        for ds in datasets:
+            seen = set()
+            for s in list_scenes(ds):
+                base = "horns" if (ds == "nvos" and s.startswith("horns")) else s
+                if base in seen:
+                    continue
+                seen.add(base)
+                train_scene(
+                    ds,
+                    s,
+                    max_steps=args.max_steps,
+                    downscale=args.downscale,
+                    seed=args.seed,
+                    strategy_name=args.strategy,
+                    cap_max=args.cap_max,
+                    force=args.force,
+                )
     else:
         if not args.scene:
             raise SystemExit("Specify --scene or --all")
-        train_scene(args.dataset, args.scene, max_steps=args.max_steps, downscale=args.downscale, seed=args.seed, force=args.force)
+        train_scene(
+            args.dataset,
+            args.scene,
+            max_steps=args.max_steps,
+            downscale=args.downscale,
+            seed=args.seed,
+            strategy_name=args.strategy,
+            cap_max=args.cap_max,
+            force=args.force,
+        )
 
 
 if __name__ == "__main__":
