@@ -39,7 +39,7 @@ def _make_toy_exact_scene(
     for k in range(n_cams):
         viewmat = torch.eye(4, dtype=torch.float32)
         viewmat[2, 3] = 4.0
-        cams.append(Camera(name=f"v{k:02d}", width=width, height=height, K=K, viewmat=viewmat, split="train"))
+        cams.append(Camera(name=f"v{k:02d}", width=width, height=height, K=K, viewmat=viewmat, image_path="", split="train"))
     scene = Scene(dataset="toy", name="exact", cameras=cams, objects=[], gs_path="")
     return gs, scene
 
@@ -119,7 +119,7 @@ def test_exact_em_explaining_away_continuous() -> None:
         if k >= 5:
             vm[0, 3] = -1.2
         vm[2, 3] = 4.0
-        cams.append(Camera(name=f"v{k}", width=32, height=32, K=K_mat, viewmat=vm, split="train"))
+        cams.append(Camera(name=f"v{k}", width=32, height=32, K=K_mat, viewmat=vm, image_path="", split="train"))
     scene = Scene(dataset="toy", name="ea_cont", cameras=cams, objects=[], gs_path="")
 
     D = 16
