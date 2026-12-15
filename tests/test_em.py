@@ -68,17 +68,17 @@ def test_em_one_step_matches_ludvig_when_alpha_one() -> None:
         pytest.skip("CUDA not available")
     torch.manual_seed(1)
     size, M = 32, 6
-    # 20 foreground Gaussians + 6 huge backdrop Gaussians (opacity=0.8) so alpha_p >= 0.9999 everywhere
-    # without triggering gsplat's premature next_T <= 1e-4 early exit.
+    # 20 foreground Gaussians + 45 backdrop Gaussians (opacity=0.2) so alpha_p hits gsplat's
+    # ceiling (~0.99988..0.99990) uniformly everywhere without premature next_T <= 1e-4 truncation.
     n_fg = 20
     fg_means = torch.empty((n_fg, 3), device="cuda").uniform_(-0.5, 0.5)
     fg_means[:, 2] = torch.empty((n_fg,), device="cuda").uniform_(2.0, 3.5)
     fg_scales = torch.full((n_fg, 3), 0.12, device="cuda")
     fg_opacs = torch.empty((n_fg,), device="cuda").uniform_(0.2, 0.7)
 
-    bg_means = torch.tensor([[0.0, 0.0, 8.0 + 0.2 * k] for k in range(6)], device="cuda")
-    bg_scales = torch.full((6, 3), 25.0, device="cuda")
-    bg_opacs = torch.full((6,), 0.8, device="cuda")
+    bg_means = torch.tensor([[0.0, 0.0, 8.0 + 0.1 * k] for k in range(45)], device="cuda")
+    bg_scales = torch.full((45, 3), 25.0, device="cuda")
+    bg_opacs = torch.full((45,), 0.2, device="cuda")
 
     gs = _make_toy_gs(
         torch.cat([fg_means, bg_means], dim=0),
@@ -86,7 +86,7 @@ def test_em_one_step_matches_ludvig_when_alpha_one() -> None:
         torch.cat([fg_opacs, bg_opacs], dim=0),
     )
     cam = _make_camera("c0", size=size)
-    # Verify alpha_p === 1 across all pixels
+    # Verify alpha_p === 1 across all pixels (up to gsplat's 1e-4 transmittance cutoff)
     alpha = rasterize(gs, cam, colors=torch.zeros((gs.num_gaussians, 1), device="cuda")).alpha
     assert (alpha - 1.0).abs().max().item() < 2e-4
 
