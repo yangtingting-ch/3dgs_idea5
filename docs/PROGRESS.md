@@ -5,7 +5,7 @@
 | 1 环境、数据和文献核对 | 已完成 | 2026-12-15 | 环境 `ifseg`、20 场景 3DGS 重建、3 个数据适配器、`related_work.md`、`tests/test_data.py` 与 `tests/test_render.py` 全部通过（4 passed） |
 | 2 教师特征、原型和 LUDVIG 基线 | 已完成 | 2026-12-15 | `accumulate`/`ray_weights`、SAM2 PCA 缓存、GPU k-means 原型与 LUDVIG 提升完成；`spinnerf/1` LUDVIG 耗时 `6.71s`（RTX 4090）；全部 8 项测试通过 |
 | 3 EM 混合蒸馏 | 已完成 | 2026-12-15 | `lift_em` 实现完成；`spinnerf/1` (`T=10, downscale=2`) 耗时 `30.92s`（RTX 4090）；全部 12 项测试通过 |
-| 4 评测框架和前提验证关口 | 未开始 | | |
+| 4 评测框架和前提验证关口 | 已完成 | `36a1cd0`（评测+关口代码）+ 本次提交 | 关口 **FAIL**：3 个数据集全部未达标，已停在关口等待用户决策分流 |
 | 5 射线级点击似然 | 未开始 | | |
 | 6 交互查看器 | 未开始 | | |
 | 7 统一视角推导和验证 | 未开始 | | |
@@ -13,7 +13,19 @@
 | 9 可选精确 E 步和写作缓冲 | 未开始 | | |
 
 ## 关口记录
-（Task 4 的结论和用户的决定写在这里）
+
+- **日期与产物**：2026-12-15，报告见 `experiments/20261215_gate/report.md`（图表：`gate_probe_bars.png`、`gate_sweep_heatmap.png`），GPU：`NVIDIA GeForce RTX 4090`。
+- **关口结果**：**FAIL**（`passed_datasets = []`；通过条件要求至少 2 个数据集上 `EM(pi)` 边界平衡准确率 $\ge \text{LUDVIG}(\pi) + 5\text{pp}$ 且 floater 子集无退化）。
+- **核心汇总数据（5-fold 线性探针平衡准确率 % / 1-click BIoU %）**：
+  - `spinnerf`（10 对象）：LUDVIG(pi) All/Bnd/Flt = `98.37 / 77.47 / 97.92`，LUDVIG(cont) = `99.79 / 88.32 / 99.16`，EM(pi) = `95.46 / 68.43 / 91.82`（$\Delta\text{Bnd} = -9.04\text{pp}$，$\Delta\text{Flt} = -6.10\text{pp}$；1c-BIoU `1.08 / 0.83`）。
+  - `lerf_mask`（23 对象）：LUDVIG(pi) = `95.24 / 69.14 / 92.99`，LUDVIG(cont) = `98.78 / 72.53 / 97.41`，EM(pi) = `87.16 / 67.25 / 85.22`（$\Delta\text{Bnd} = -1.89\text{pp}$，$\Delta\text{Flt} = -7.77\text{pp}$；1c-BIoU `11.75 / 8.67`）。
+  - `nvos`（8 对象）：LUDVIG(pi) = `94.96 / 65.38 / 91.17`，LUDVIG(cont) = `95.90 / 64.81 / 92.48`，EM(pi) = `92.40 / 63.33 / 85.98`（$\Delta\text{Bnd} = -2.06\text{pp}$，$\Delta\text{Flt} = -5.19\text{pp}$）。
+  - `(M, beta)` 网格扫描（`M in {32,64,128}`, `beta in {10,20,40}`）：9 组配置在代表场景上的 $\Delta\text{Bnd}$ 全部为负（`-4.94pp` 到 `-0.46pp`）。
+- **定位根因（基于 `spinnerf/1` 消融）**：
+  - `EM(T=1)` 与 `LUDVIG(pi)` 完全一致（`83.09%` bnd），但随 `T=2,3,5,10` 逐步跌至 `65.54%`；
+  - 修改 `a0 in {1.01,1.05,1.2,2.0}`、改小 `beta in {5,10}`、以及切换 `KL-EM` 目标（`83.11% -> 64.58%`）均出现同样退化，而连续 64 维特征 `LUDVIG(cont)` 达 `88.32%`（`spinnerf`）/ `72.53%`（`lerf_mask`）；
+  - 根因在于：多步逆渲染更新会在 SAM2 64×64 双线性上采样特征的视角不一致边界与低权重 floater 上放大噪声并锐化丢失子簇软分布结构，而加权平均 (`LUDVIG`) 反而在多视角间起到了平滑去噪作用。
+- **用户决定**：待用户确认分支（**分支 A**：改走方向 B，基于 `LUDVIG(cont)` 连续特征蒸馏+交互后验 / 解冻高维原型；或 **分支 B**：提前尝试 Task 9 的 `exact E-step` 或停留在 `EM` 做分析）。
 
 ## 问题与决定
 - 2026-12-14：远程缺少 Replica 与 ScanNet++ 数据集，用户决定暂不使用，先使用现有数据集（SPIn-NeRF、NVOS、LERF-Mask）。

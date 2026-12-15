@@ -119,3 +119,14 @@
 - **NVOS (`nvos/fern`)**（19 张训练视图，`N=600,000`，`M=64`，`T=10`，`a0=1.0`，`use_bg=True`，`downscale=2`，GPU 1 `NVIDIA GeForce RTX 4090`）：
   - 耗时：**`12.51s`**
   - MAP 目标函数 `L(q)` 单调上升：`-14579913.69 -> -2578151.23`
+
+## Task 4 评测框架与前提验证关口（2026-12-15）
+
+- GPU 1：`NVIDIA GeForce RTX 4090`（`CUDA_DEVICE_ORDER=PCI_BUS_ID`）；`pytest -v tests`：**17 passed**（含 `tests/test_eval.py` 5 项新测试）。
+- 全量关口运行产物：`experiments/20261215_gate/{report.md,metrics.json,config.yaml,git_commit.txt,gate_probe_bars.png,gate_sweep_heatmap.png}`。
+- 关口结论：**FAIL**（3 个数据集 `spinnerf` / `lerf_mask` / `nvos` 上 `EM(pi)` 均未能超过 `LUDVIG(pi)` +5pp，且 floater 子集均出现 `-5.19pp` ~ `-7.77pp` 退化；`M in {32,64,128} x beta in {10,20,40}` 扫参全部 9 组 `Delta Bnd` 均为负值）。
+- 附加消融诊断（`spinnerf/1`，GPU 4 `RTX 4090 D` / GPU 1）：
+  - `T=1`: `all=99.34%, bnd=83.09%, flt=98.94%` -> `T=2`: `97.40% / 72.97% / 97.40%` -> `T=5`: `95.03% / 64.97% / 94.03%` -> `T=10`: `94.11% / 65.54% / 93.59%`。
+  - `a0 in {1.01, 1.05, 1.2, 2.0}`：`bnd` 维持在 `71.06%–73.86%`，`flt` 进一步跌至 `64.65%–90.24%`；`beta=5/10` 时 EM `bnd=68.90%–69.03%` 仍低于 LUDVIG `83.82%–85.75%`。
+  - 替换为 `KL-EM` 目标（`sum pi_pm log R_pm`）随 `T=1->3->5->10` 同样由 `83.11%` 降至 `64.58%`（`flt 98.92% -> 90.59%`）。
+  - 连续 64 维 PCA 特征 `LUDVIG(cont)` 表现最优（`spinnerf` `88.32%` bnd / `99.16%` flt；`lerf_mask` `72.53%` bnd / `97.41%` flt）。
