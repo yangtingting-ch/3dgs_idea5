@@ -29,7 +29,8 @@
   - **Task 9 验证结果（GPU 1 `NVIDIA GeForce RTX 4090`）**：实现 Top-K CUDA 内核（`ifseg/cuda/topk_kernel.cu`，`K=16`）与连续 vMF 混合 EM（`ifseg/lift/exact_em.py`），`pytest -v tests` **20 passed**。
   - `spinnerf/1`：`ExactEM(k=5, pw=0)` All/Bnd/Flt = `99.66 / 83.18 / 99.31`（29.2s），`ExactEM(k=5, pw=5)` = `99.84 / 92.75 / 99.74`；对比 `LUDVIG(pi)` = `99.35 / 83.11 / 98.99`、`LUDVIG(cont)` = `99.86 / 92.62 / 99.79`。
   - `lerf_mask/figurines`：`ExactEM(k=5, pw=0)` = `97.99 / 69.41 / 96.75`（152.7s），`ExactEM(k=5, pw=5)` = `99.36 / 72.65 / 99.03`；对比 `LUDVIG(pi)` = `92.98 / 68.48 / 90.13`、`LUDVIG(cont)` = `99.67 / 73.91 / 98.36`。
-  - **关键洞察**：去除原型离散化并改用精确 Top-K E 步后，确实逆转了 `EM(pi)` 的大幅退化并超越 `LUDVIG(pi)`，但与 `LUDVIG(cont)` 相比，随着 `kappa` 增大（`5 -> 10 -> 20`），无先验 `ExactEM(pw=0)` 在边界上单调下降（`83.18% -> 78.39% -> 73.79%`）；加入 `pw=5` 才将其拉回 `LUDVIG(cont)` 附近。说明在 64×64 上采样特征噪声下，`LUDVIG(cont)` 仍是特征表达上限，因此建议后续 Task 5–8 采用 **`LUDVIG(cont)`（或搭配 `ExactEM(k=5, pw=5)` 消融）+ 射线级交互后验（方向 B / C2）**。待用户确认最终分支。
+  - **关键洞察**：去除原型离散化并改用精确 Top-K E 步后，确实逆转了 `EM(pi)` 的大幅退化并超越 `LUDVIG(pi)`，但与 `LUDVIG(cont)` 相比，随着 `kappa` 增大（`5 -> 10 -> 20`），无先验 `ExactEM(pw=0)` 在边界上单调下降（`83.18% -> 78.39% -> 73.79%`）；加入 `pw=5` 才将其拉回 `LUDVIG(cont)` 附近。
+  - **多尺度特征补充验证（2026-12-15，`spinnerf/1`）**：按用户要求对比 `image_embed_64x64`、`hr_s8_128x128`、`hr_s4_256x256`、`hr_fused_256x256` 四种特征源，发现 `high_res_feats` 语义弱于 `image_embed`（`LUDVIG(cont)` Bnd 从 `92.61%` 降至 `76.75% / 65.99% / 88.47%`），且在全部 4 种分辨率下 `EM(pi)` 与无先验 `ExactEM` 均未能超过 `LUDVIG(cont)`。待用户确认最终主线（建议转 **方向 B：`LUDVIG(cont)` + 射线级点击后验 C2**，进入 Task 5）。
 
 ## 问题与决定
 - 2026-12-14：远程缺少 Replica 与 ScanNet++ 数据集，用户决定暂不使用，先使用现有数据集（SPIn-NeRF、NVOS、LERF-Mask）。
