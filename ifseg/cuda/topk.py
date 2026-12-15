@@ -104,7 +104,7 @@ def topk_weights(
         )
 
     opacities_packed = gs.opacities[gaussian_ids].contiguous()
-    image_ids = (batch_ids + camera_ids).to(dtype=torch.int32).contiguous()
+    image_ids = (batch_ids + camera_ids).to(dtype=torch.int64).contiguous()
 
     tile_size = 16
     tile_width = math.ceil(W / float(tile_size))
