@@ -30,7 +30,6 @@ def _make_toy_exact_scene(
         scales=torch.full((N, 3), scale_val, dtype=torch.float32, device=device),
         opacities=torch.tensor(opacities, dtype=torch.float32, device=device),
         sh=torch.zeros((N, 1, 3), dtype=torch.float32, device=device),
-        sh_degree=0,
     )
     K = torch.tensor(
         [[40.0, 0.0, width / 2.0], [0.0, 40.0, height / 2.0], [0.0, 0.0, 1.0]],
@@ -112,7 +111,6 @@ def test_exact_em_explaining_away_continuous() -> None:
         scales=torch.tensor([[0.25, 0.25, 0.1], [0.55, 0.55, 0.1]], dtype=torch.float32, device=device),
         opacities=torch.tensor([0.92, 0.90], dtype=torch.float32, device=device),
         sh=torch.zeros((2, 1, 3), dtype=torch.float32, device=device),
-        sh_degree=0,
     )
     K_mat = torch.tensor([[40.0, 0.0, 16.0], [0.0, 40.0, 16.0], [0.0, 0.0, 1.0]], dtype=torch.float32)
     cams = []
