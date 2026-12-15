@@ -52,7 +52,7 @@ def _encode_image_embed(image_path: str, device: str = "cuda") -> Tensor:
     """Run SAM2 image encoder and return ``[256, 64, 64]`` float32 on CPU."""
     predictor = get_sam2_predictor(device=device)
     with Image.open(image_path) as im:
-        rgb = np.asarray(im.convert("RGB"))
+        rgb = np.array(im.convert("RGB"), copy=True)
     with torch.inference_mode():
         predictor.set_image(rgb)
         embed = predictor._features["image_embed"][0].detach().float().cpu()  # [256, 64, 64]

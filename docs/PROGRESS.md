@@ -3,7 +3,7 @@
 | Task | 状态 | 完成日期 | 关键结果 / 产物 |
 |---|---|---|---|
 | 1 环境、数据和文献核对 | 已完成 | 2026-12-15 | 环境 `ifseg`、20 场景 3DGS 重建、3 个数据适配器、`related_work.md`、`tests/test_data.py` 与 `tests/test_render.py` 全部通过（4 passed） |
-| 2 教师特征、原型和 LUDVIG 基线 | 进行中 | | |
+| 2 教师特征、原型和 LUDVIG 基线 | 已完成 | 2026-12-15 | `accumulate`/`ray_weights`、SAM2 PCA 缓存、GPU k-means 原型与 LUDVIG 提升完成；`spinnerf/1` LUDVIG 耗时 `6.71s`（RTX 4090）；全部 8 项测试通过 |
 | 3 EM 混合蒸馏 | 未开始 | | |
 | 4 评测框架和前提验证关口 | 未开始 | | |
 | 5 射线级点击似然 | 未开始 | | |

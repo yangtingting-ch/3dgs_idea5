@@ -103,3 +103,10 @@
 | `lerf_mask` | `figurines` | 600,000 | 1 | 28.76 | 24.69 | 913.2s | NVIDIA GeForce RTX 3080 |
 | `lerf_mask` | `ramen` | 600,000 | 1 | 28.60 | 30.13 | 987.6s | NVIDIA GeForce RTX 3080 |
 | `lerf_mask` | `teatime` | 600,000 | 1 | 31.65 | 27.04 | 925.1s | NVIDIA GeForce RTX 3080 |
+
+## Task 2 教师特征、原型与 LUDVIG 耗时记录
+
+- 测试场景：`spinnerf/1`（60 张训练视图，`567x1008`，`N=600,000` 高斯，`M=64`，`beta=20.0`，`downscale=2`，GPU 1 `NVIDIA GeForce RTX 4090` 48GB，`CUDA_DEVICE_ORDER=PCI_BUS_ID`）
+  - SAM2 教师特征提取 + PCA（256→64，60 视图）：`20.49s`
+  - GPU k-means++ 原型拟合（`M=64`）：`1.97s`
+  - LUDVIG 均值提升（`lift_ludvig_pi`，`[600000, 64]`）：**`6.71s`**（验收标准 `<= 30s` 通过）
