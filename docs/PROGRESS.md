@@ -18,7 +18,7 @@
 | 阶段 | 状态 | 完成日期 | 关键结果 / 产物 |
 |---|---|---|---|
 | B0 诚信修正 | 已完成 | 2026-12-17 | 实测 `EM(pi)` T-sweep（`83.03→73.28→70.06→65.08→65.53`），撤回无依据数字，统一延迟口径，明确 Task 7 为自洽性检查（`312b271`） |
-| B1 协议与数据 | 进行中 | | |
+| B1 协议与数据 | 已完成（关口 B1） | 2026-12-17 | 锁定 `configs/splits.yaml`（严格 dev/test 划分），实现 `ifseg/eval/{nvos_eval,stats}.py` 与多 seed 点击扰动；`tests/test_b1_protocol.py` + `test_eval.py`（9 passed）；`dev` 集 3-seed 关口评测完成（`experiments/20261217_b1_dev/report.md`），NVOS dev `mIoU=87.37% / Acc=96.33%` |
 | B2 官方基线 | 未开始 | | |
 | B3 方法补强（硬关口） | 未开始 | | |
 | B4 完整基准与严格延迟测量 | 未开始 | | |

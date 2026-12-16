@@ -212,3 +212,16 @@
   - `experiments/20261216_paper/paper_summary.{md,tex}`
   - `experiments/20261216_paper/figs/failure_cases.png`（`lerf_mask/ramen:chopsticks`、`teatime:tea in a glass`、`figurines:porcelain hand`、`spinnerf/10:1` 的 GT vs 20-click 预测对比）。
 - 最终全量回归测试：`CUDA_VISIBLE_DEVICES=1 pytest -v tests`（`NVIDIA GeForce RTX 4090`）：**29 passed in 13.49s**。
+
+## 方案 B — B1 协议与数据（2026-12-17）
+
+- **锁定划分**（`configs/splits.yaml`，超参数仅在 `dev` 调优，`test` 仅在 B4 跑一次）：
+  - `spinnerf`：`dev = [1, 4, book]`（3 场景），`test = [2, 3, 7, 9, 10, 12, trash]`（7 场景）。
+  - `lerf_mask`：`dev = [teatime]`（5 多视图对象），`test = [figurines, ramen]`（13 多视图对象）。
+  - `nvos`：`dev = [fern, flower]`（2 对象），`test = [fortress, horns_center, horns_left, leaves, orchids, trex]`（6 对象）。
+- **NVOS 标准协议**（`ifseg/eval/nvos_eval.py`）：读取 `nvos/llff/reference_image/` 与 `scribbles/{pos,neg}_*.png`，在参考视图采用最远点采样 10 正 + 10 负 scribble 点击，在独立目标视图评测 mIoU、PixelAcc、BIoU。
+- **统计与多 seed**（`ifseg/eval/stats.py`、`click_sim.py`）：`seed > 0` 时在距离变换核心区（`dist >= 0.8 * max_dist`）采样；输出 95% Bootstrap CI 与逐对象配对 Wilcoxon 检验。
+- **Gate B1 `dev` 集 3-seed 基线快照**（`experiments/20261217_b1_dev/report.md`，`tests/test_b1_protocol.py` + `test_eval.py` **9 passed**）：
+  - `spinnerf dev (n=3)`：`ray` NoC@85=`7.67 [4.00, 13.33]` / mIoU@1=`10.43%` / mIoU@5=`80.70%`（vs `seed` `8.78 / 9.00% / 80.91%`，Wilcoxon `p=0.2500`）。
+  - `lerf_mask dev (n=5)`：`ray` NoC@85=`11.80 [6.13, 17.47]` / mIoU@1=`47.52%` / mIoU@5=`69.40%`（vs `seed` `11.40 / 45.23% / 71.40%`，Wilcoxon `p=0.2500`）。
+  - `nvos dev (n=2)`：`ray` mIoU=`87.37% [81.56, 93.19]` / PixelAcc=`96.33%` / BIoU=`16.30%`（vs `seed` `87.31% / 96.30% / 15.84%`，Wilcoxon `p=0.5000`）。
