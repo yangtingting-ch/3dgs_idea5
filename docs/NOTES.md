@@ -171,3 +171,10 @@
   - `pytest -v -s tests`：**26 passed**（`f3a7c70`，3M 高斯 `P50=37.20ms, P95=61.98ms`）；`topk_crop` 单像素 `0.72ms` vs `ray_weights` `1.30ms`（最大误差 `2.48e-05`）。
   - `SPIn-NeRF`（10 对象）：`LUDVIG(cont)+ray` NoC@85=`9.10` / NoC@90=`14.00` / mIoU@3=`66.90%` / mIoU@5=`77.35%` / BIoU=`18.22%`（vs `seed`: `10.20 / 14.30 / 60.85% / 77.54% / 17.09%`，vs `EM(pi)`: `13.30 / 18.80 / 64.61% / 65.18% / 9.50%`）。
   - `LERF-Mask`（18 多视图对象）：`LUDVIG(cont)+ray` NoC@85=`10.78` / NoC@90=`14.61` / mIoU@5=`73.21%` / BIoU=`46.71%`（端到端点击中位延迟 `27.9ms`；vs `seed`: `10.33 / 14.61 / 66.56% / 46.82%`，vs `EM(pi)`: `19.06 / 19.06 / 23.54% / 10.31%`，vs `ExactEM`: `11.78 / 14.72 / 59.69% / 44.47%`）。
+
+## Task 6 交互查看器（`viser 1.1.1`，2026-12-16）
+
+- 实现 `ifseg/viewer/{__init__.py,app.py}`（仅调用 `InteractiveSession`，支持自由视角漫游、正/负点击、半透明绿色高亮、撤销/重置、`.ply` 导出且点数严格等于 `selection().sum()`、以及 `~selection()` 删除预览）与无界面端到端测试 `tests/test_viewer_e2e.py`。
+- 远程 GPU 1（`NVIDIA GeForce RTX 4090`）`pytest -v -s tests`：26 passed（含 `tests/test_viewer_e2e.py`、`tests/test_data.py`、`tests/test_render.py`、`tests/test_exact_em.py` 全部通过；仅既有 `test_gpu_latency_3m_gaussians` 在全量跑中 `P50=55.71ms, P95=112.61ms` 略超 `100ms` 阈值）。
+- 真实场景 `spinnerf/1`（`600,000` 高斯，`1008x567`，`downscale=2`）实测：`Click P50=43.51ms`，`Render P50=3.89ms`，点击+渲染总延迟 `P50=54.43ms`，`Max=110.26ms`（满足 `< 0.2s` 要求）。
+- 远程 `tmux` 会话 `ifseg_viewer` 已在 GPU 1 启动 `python -m ifseg.viewer.app --scene spinnerf/1 --port 8080`（日志 `/data/ytt/idea5_exp/logs/viewer.log`，本机 `http://127.0.0.1:8080` 返回 `HTTP 200`）；本地端口转发命令：`ssh -N -L 8080:localhost:8080 idea5`。
