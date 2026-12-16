@@ -118,12 +118,15 @@ def test_undo_restores_exact_theta() -> None:
     w1 = torch.zeros((N,), device="cuda"); w1[5] = 1.0
     sess.add_click(scene.cameras[0], (10, 10), positive=True, precomputed_weights=w0, precomputed_pixel_feat=feats[0])
     theta_after_first = sess.theta.clone()
+    scores_after_first = sess.scores().clone()
 
     sess.add_click(scene.cameras[0], (20, 20), positive=False, precomputed_weights=w1, precomputed_pixel_feat=feats[5])
-    assert not torch.allclose(sess.theta, theta_after_first)
+    assert not torch.allclose(sess.scores(), scores_after_first)
 
     sess.undo()
+    assert sess.theta.shape == theta_after_first.shape
     assert torch.allclose(sess.theta, theta_after_first, atol=1e-5)
+    assert torch.allclose(sess.scores(), scores_after_first, atol=1e-5)
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
