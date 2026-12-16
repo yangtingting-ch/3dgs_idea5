@@ -72,15 +72,30 @@ class EMCfg:
 
 
 @dataclass
+class ExactEMCfg:
+    """Configuration for Task 4b/9 exact top-K continuous vMF EM."""
+
+    K: int = 16
+    kappa: float = 5.0
+    T: int = 10
+    prior_weight: float = 5.0
+    use_bg: bool = True
+    downscale: int = 2
+
+
+@dataclass
 class InteractCfg:
     """Configuration for ray-level click likelihood and interactive session."""
 
+    representation: str = "ludvig_cont"
+    kappa: float = 5.0
     rho: float = 0.05
     lam: float = 0.01
     lbfgs_steps: int = 50
-    pi_source: str = "teacher"
+    feat_source: str = "teacher"
     credit: str = "ray"
     crop: int = 16
+    min_ray_weight: float = 1e-4
 
 
 @dataclass
@@ -100,6 +115,7 @@ class Config:
     teacher: TeacherCfg = field(default_factory=TeacherCfg)
     proto: ProtoCfg = field(default_factory=ProtoCfg)
     em: EMCfg = field(default_factory=EMCfg)
+    exact_em: ExactEMCfg = field(default_factory=ExactEMCfg)
     interact: InteractCfg = field(default_factory=InteractCfg)
     eval: EvalCfg = field(default_factory=EvalCfg)
     seed: int = 0
@@ -119,6 +135,7 @@ def load_config(path: str | Path) -> Config:
         teacher=_merge_dataclass(TeacherCfg, raw.get("teacher")),
         proto=_merge_dataclass(ProtoCfg, raw.get("proto")),
         em=_merge_dataclass(EMCfg, raw.get("em")),
+        exact_em=_merge_dataclass(ExactEMCfg, raw.get("exact_em")),
         interact=_merge_dataclass(InteractCfg, raw.get("interact")),
         eval=_merge_dataclass(EvalCfg, raw.get("eval")),
         seed=int(raw.get("seed", 0)),

@@ -14,13 +14,24 @@ em:
   use_bg: true
   downscale: 2
 
+exact_em:
+  K: 16
+  kappa: 5.0
+  T: 10
+  prior_weight: 5.0
+  use_bg: true
+  downscale: 2
+
 interact:
+  representation: ludvig_cont
+  kappa: 5.0
   rho: 0.05
   lam: 0.01
   lbfgs_steps: 50
-  pi_source: teacher
+  feat_source: teacher
   credit: ray
   crop: 16
+  min_ray_weight: 1.0e-4
 
 eval:
   max_clicks: 20
