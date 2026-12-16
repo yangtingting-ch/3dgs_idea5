@@ -7,7 +7,7 @@
 | 3 EM 混合蒸馏（对照） | 已完成 | 2026-12-15 | `lift_em` 实现完成；`spinnerf/1` (`T=10, downscale=2`) 耗时 `30.92s`（RTX 4090）；全部 12 项测试通过 |
 | 4 评测框架和前提验证关口 | 已完成（关口 FAIL） | 2026-12-15 | 关口 **FAIL**（`98805ea`）：3 个数据集全部未达标，用户选择提前验证精确 E 步与高分辨率特征 |
 | 4b 精确 E 步与特征层补充验证 | 已完成 | 2026-12-15 | Top-K CUDA + `ExactEM`（20 passed）与 SAM2 4 种特征尺度消融完成；排除离散化与分辨率瓶颈，确认转入 v2 主线 |
-| 5 连续特征上的射线级点击似然（关口） | 未开始 | | 待用户确认按 v2 执行指导开始 |
+| 5 连续特征上的射线级点击似然（关口） | 已完成 | 2026-12-16 | 25 tests passed（3M 高斯 `P50=45.18ms / P95=59.16ms`）；SPIn-NeRF 上 `LUDVIG(cont)+ray` `NoC85=8.70`（vs `seed` `9.70`, `EM(pi)` `13.70`），LERF-Mask `18.00`（vs `seed` `17.17`），停在关口等待确认 |
 | 6 交互查看器 | 未开始 | | |
 | 7 统一视角与混合 EM 分析 | 未开始 | | |
 | 8 基线、基准和消融 | 未开始 | | |
@@ -31,7 +31,11 @@
   - `spinnerf/1`：`ExactEM(k=5, pw=0)` All/Bnd/Flt = `99.66 / 83.18 / 99.31`（29.2s），`ExactEM(k=5, pw=5)` = `99.84 / 92.75 / 99.74`；对比 `LUDVIG(pi)` = `99.35 / 83.11 / 98.99`、`LUDVIG(cont)` = `99.86 / 92.62 / 99.79`。
   - `lerf_mask/figurines`：`ExactEM(k=5, pw=0)` = `97.99 / 69.41 / 96.75`（152.7s），`ExactEM(k=5, pw=5)` = `99.36 / 72.65 / 99.03`；对比 `LUDVIG(pi)` = `92.98 / 68.48 / 90.13`、`LUDVIG(cont)` = `99.67 / 73.91 / 98.36`。
   - **关键洞察**：去除原型离散化并改用精确 Top-K E 步后，确实逆转了 `EM(pi)` 的大幅退化并超越 `LUDVIG(pi)`，但与 `LUDVIG(cont)` 相比，随着 `kappa` 增大（`5 -> 10 -> 20`），无先验 `ExactEM(pw=0)` 在边界上单调下降（`83.18% -> 78.39% -> 73.79%`）；加入 `pw=5` 才将其拉回 `LUDVIG(cont)` 附近。
-  - **多尺度特征补充验证（2026-12-15，`spinnerf/1`）**：按用户要求对比 `image_embed_64x64`、`hr_s8_128x128`、`hr_s4_256x256`、`hr_fused_256x256` 四种特征源，发现 `high_res_feats` 语义弱于 `image_embed`（`LUDVIG(cont)` Bnd 从 `92.61%` 降至 `76.75% / 65.99% / 88.47%`），且在全部 4 种分辨率下 `EM(pi)` 与无先验 `ExactEM` 均未能超过 `LUDVIG(cont)`。待用户确认最终主线（建议转 **方向 B：`LUDVIG(cont)` + 射线级点击后验 C2**，进入 Task 5）。
+- **Task 5 关口结果（2026-12-16，`experiments/20261216_task5/report.md`，GPU 1 `NVIDIA GeForce RTX 4090`）**：
+  - **测试与延迟**：`pytest -v -s tests` **25 passed**（`ba60b81` 后仅修改 docs）；300 万高斯单次点击+打分延迟（`precomputed_weights`）：`P50=45.18ms, P95=59.16ms`（端到端含 `ray_weights` 在 SPIn-NeRF 上为 `P50=355.2ms / P95=686.6ms`）。
+  - **SPIn-NeRF（10 对象）**：`LUDVIG(cont)+ray` NoC@85/90 = `8.70 / 14.20`，mIoU@1/3/5 = `46.33 / 70.35 / 69.92%`，BIoU = `21.19%`（Setup `14.29s`）；对比 `LUDVIG(cont)+seed` `9.70 / 14.00`（`44.59 / 70.77 / 73.54%`，BIoU `19.74%`），`EM(pi)+ray` `13.70 / 18.50`（BIoU `9.50%`），`ExactEM(k=5,pw=5)+ray` `9.60 / 13.20`（BIoU `17.38%`）。
+  - **LERF-Mask（18 多视图对象，另有 5 个仅单视图标注跳过）**：`LUDVIG(cont)+ray` NoC@85/90 = `18.00 / 18.06`，mIoU@1/3/5 = `27.22 / 37.82 / 44.46%`，BIoU = `32.75%`；对比 `seed` `17.17 / 18.17`（mIoU@5 `39.16%`，BIoU `34.67%`），`EM(pi)+ray` `19.06 / 19.06`（BIoU `8.95%`），`ExactEM+ray` `15.83 / 17.33`。
+  - **关口研判**：`LUDVIG(cont)` 稳定大幅碾压 `EM(pi)`（验证 v2 方向切换正确），但 `credit=ray` 相对 `credit=seed` 在 SPIn-NeRF 上优势温和（`NoC@85` 少 1.0 次、BIoU +1.45pp），在 LERF-Mask 上均未突破 ~60% IoU 上限（单全局线性超平面 + 单视角点击受限）。停在 Task 5 关口待用户决定：直接进入 Task 6，或先针对局部/核方法/空间先验做优化。
 
 ## 问题与决定
 - 2026-12-14：远程缺少 Replica 与 ScanNet++ 数据集，用户决定暂不使用，先使用现有数据集（SPIn-NeRF、NVOS、LERF-Mask）。
