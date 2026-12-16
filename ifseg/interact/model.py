@@ -66,8 +66,8 @@ def fit_click_model(
     X_aug = torch.cat([X_act, torch.ones((U, 1), device=device, dtype=torch.float32)], dim=-1)  # [U, D+1]
 
     theta = theta0.clone()
-    n_iters = min(max(12, int(lbfgs_steps) // 3), 20)
-    eye_d = torch.eye(D + 1, device=device, dtype=torch.float32) * 1e-4
+    n_iters = min(max(8, int(lbfgs_steps) // 5), 12)
+    eye_d = torch.eye(D + 1, device=device, dtype=torch.float32) * 1e-3
 
     def _eval_loss(th: Tensor) -> Tensor:
         logits = (X_aug @ th).clamp(-40.0, 40.0)
@@ -78,6 +78,7 @@ def fit_click_model(
         return nll + (reg_vec * diff * diff).sum()
 
     cur_loss = _eval_loss(theta)
+    diag_reg = torch.diag(2.0 * reg_vec) + eye_d
     for _ in range(n_iters):
         logits = (X_aug @ theta).clamp(-40.0, 40.0)
         s = torch.sigmoid(logits)
@@ -85,21 +86,18 @@ def fit_click_model(
         inv_var = 1.0 / (P * (1.0 - P))                               # [K]
         J = (R * (s * (1.0 - s))[None, :]) @ X_aug                    # [K, D+1]
         grad = J.T @ ((P - labels) * inv_var) + 2.0 * reg_vec * (theta - theta0)
-        H = J.T @ (inv_var[:, None] * J) + torch.diag(2.0 * reg_vec) + eye_d
+        H = J.T @ (inv_var[:, None] * J) + diag_reg
         step = torch.linalg.solve(H, grad)
 
-        # Fixed-depth backtracking without CPU syncs on every candidate unless needed
-        alpha = 1.0
-        for _ls in range(5):
-            cand = theta - alpha * step
-            cand_loss = _eval_loss(cand)
-            if cand_loss <= cur_loss + 1e-6:
-                theta = cand
-                cur_loss = cand_loss
-                break
-            alpha *= 0.5
-        else:
-            break
+        # Zero-sync 2-point Armijo/damped step selection
+        cand1 = theta - step
+        l1 = _eval_loss(cand1)
+        cand2 = theta - 0.5 * step
+        l2 = _eval_loss(cand2)
+        take1 = l1 <= cur_loss
+        take2 = (~take1) & (l2 <= cur_loss)
+        theta = torch.where(take1, cand1, torch.where(take2, cand2, theta - 0.25 * step))
+        cur_loss = torch.where(take1, l1, torch.where(take2, l2, _eval_loss(theta)))
 
     return theta
 
