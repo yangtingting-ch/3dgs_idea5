@@ -709,3 +709,14 @@ seed: 0
 - ArtisanGS: Interactive Tools for Gaussian Splat Selection with AI and Human in the Loop（arXiv，2026 年 2 月）
 - Panoptic Lifting（CVPR 2023，类别概率线性渲染）；RITM（交互分割的点击模拟协议）
 - SAM2（Meta，2024）；gsplat（nerfstudio）
+
+---
+
+## 13. 方案 B 补强路线（v3，2026-12-17 确认）
+
+在 Tasks 1–9 全部完成后，经 2026-12-17 自评确认当前结果尚不足以支撑 CVPR/ICCV 投稿，用户选择执行**方案 B**（详见 [docs/PLAN_B.md](PLAN_B.md)），并确认以下约束：
+- **目标**：CVPR / ICCV 顶会。
+- **数据集**：暂不扩充，使用现有 `SPIn-NeRF`、`LERF-Mask`、`NVOS`；通过 `configs/splits.yaml` 严格隔离 `dev` 与 `test`，所有超参数仅在 `dev` 上调优。
+- **算力**：B4 延迟测量独占单张 RTX 4090。
+- **B3 首选方法方向**：2D 掩码证据的射线级似然（将 SAM2 在点击视图上的掩码作为稠密软观测，按射线责任分配至高斯）。
+- **执行纪律**：B0–B5 每阶段设关口，须汇报并获用户确认后再进入下一阶段；文档数字一律由脚本 JSON 产出。

@@ -1,0 +1,15 @@
+# Locked dev/test scene splits for Plan B (v3).
+# Rule: ALL hyperparameter tuning (B3) is strictly restricted to `dev`.
+# `test` is held out and evaluated only once in B4.
+
+spinnerf:
+  dev: ["1", "4", "book"]
+  test: ["2", "3", "7", "9", "10", "12", "trash"]
+
+lerf_mask:
+  dev: ["teatime"]
+  test: ["figurines", "ramen"]
+
+nvos:
+  dev: ["fern", "flower"]
+  test: ["fortress", "horns_center", "horns_left", "leaves", "orchids", "trex"]

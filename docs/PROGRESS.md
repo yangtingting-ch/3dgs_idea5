@@ -13,6 +13,17 @@
 | 8 基线、基准和消融 | 已完成 | 2026-12-16 | 实现 LUDVIG/FlashSplat/SAGA 适配器（`tests/test_baselines.py` 1 passed）；全量主实验与 15 组消融实验完成（`experiments/20261216_main/`）：`SPIn-NeRF` `ours` NoC85=`9.10` / BIoU=`17.43%`（vs LUDVIG `14.50`/FlashSplat `10.90`/SAGA `10.50`），`LERF-Mask` `ours` NoC85=`10.78` / BIoU=`46.71%`（vs LUDVIG `17.28`/FlashSplat `10.94`/SAGA `16.83`）；同卵物体失败率未统计（原“0%”无依据已撤回）；基线为本仓库简化复现，非官方实现 |
 | 9 写作缓冲 | 已完成 | 2026-12-17 | 跨数据集论文汇总表（`experiments/20261216_paper/paper_summary.{md,tex}`）、失败案例可视化（`figs/failure_cases.png`），全量 `pytest -v tests` **29 passed in 13.49s**（GPU 1 RTX 4090） |
 
+## 方案 B（v3 顶会冲刺路线，2026-12-17 确认）
+
+| 阶段 | 状态 | 完成日期 | 关键结果 / 产物 |
+|---|---|---|---|
+| B0 诚信修正 | 已完成 | 2026-12-17 | 实测 `EM(pi)` T-sweep（`83.03→73.28→70.06→65.08→65.53`），撤回无依据数字，统一延迟口径，明确 Task 7 为自洽性检查（`312b271`） |
+| B1 协议与数据 | 进行中 | | |
+| B2 官方基线 | 未开始 | | |
+| B3 方法补强（硬关口） | 未开始 | | |
+| B4 完整基准与严格延迟测量 | 未开始 | | |
+| B5 写作与演示 | 未开始 | | |
+
 ## 关口记录
 
 - **日期与产物**：2026-12-15，报告见 `experiments/20261215_gate/report.md`（图表：`gate_probe_bars.png`、`gate_sweep_heatmap.png`），GPU：`NVIDIA GeForce RTX 4090`。

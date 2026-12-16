@@ -59,6 +59,7 @@ def run_noc(
     k_list: Sequence[int] = (1, 3, 5),
     candidate_views: list[str] | None = None,
     eval_views: list[str] | None = None,
+    click_seed: int = 0,
 ) -> dict:
     """Run multi-round simulated interactive segmentation on one object.
 
@@ -91,12 +92,15 @@ def run_noc(
     click_log: list[dict] = []
     stop_thresh = max(float(t) for t in iou_thresholds) if iou_thresholds else 0.90
 
+    rng = np.random.default_rng(click_seed) if int(click_seed) != 0 else None
+
     for click_idx in range(1, int(max_clicks) + 1):
         view_name, xy, positive = next_click(
             pred_masks=pred_cand,
             gt_masks=gt_cand_raw,
             candidate_views=cand,
             first=(click_idx == 1),
+            rng=rng,
         )
         click_cam = cam_map[view_name]
 
