@@ -187,10 +187,10 @@ def main() -> None:
                         k_list=cfg.eval.k_list,
                     )
                     rec["scene"] = s_name
-                    rec["object"] = obj.name
+                    rec["object"] = obj.object_id
                     all_records[ds_name][m_name].append(rec)
                     if not rec.get("skipped", False):
-                        print(f"[{ds_name}/{s_name}:{obj.name}] {m_name:10s} NoC85={rec['noc']['0.85']:2d} IoU={rec['final_iou']*100:5.1f}% BIoU={rec['final_biou']*100:5.1f}%")
+                        print(f"[{ds_name}/{s_name}:{obj.object_id}] {m_name:10s} NoC85={rec['noc']['0.85']:2d} IoU={rec['final_iou']*100:5.1f}% BIoU={rec['final_biou']*100:5.1f}%")
 
         summary[ds_name] = {m: _summarize(all_records[ds_name][m], cfg.eval.max_clicks) for m in args.methods}
 
