@@ -159,3 +159,11 @@
   - `hr_s4_256x256 (high_res_feats[0], D=32)`：`LUDVIG(cont)=90.53/65.99/87.79`，`LUDVIG(pi)=83.10/65.40/82.45`，`EM(pi)=70.44/58.62/67.89`，`ExactEM(k=5,pw=0)=88.52/64.80/84.19`。
   - `hr_fused_256x256 (三尺度 L2 拼接 PCA-64)`：`LUDVIG(cont)=99.80/88.47/99.64`，`LUDVIG(pi)=97.28/77.24/96.19`，`EM(pi)=91.29/67.40/86.02`，`ExactEM(k=5,pw=0)=99.52/79.18/98.98`，`ExactEM(k=5,pw=5)=99.80/88.80/99.72`。
 - 结论：`high_res_feats` 为浅层纹理特征，语义边界可分性反而弱于 `image_embed_64x64`；且在全部 4 种特征尺度上 `EM(pi)` 与无先验 `ExactEM(pw=0)` 均低于对应 `LUDVIG(cont)`。
+
+## Task 5 射线级点击似然与交互评测（2026-12-16）
+
+- GPU 1：`NVIDIA GeForce RTX 4090`（`CUDA_DEVICE_ORDER=PCI_BUS_ID`）；`pytest -v -s tests`：**25 passed**（含 `tests/test_interact.py` 5 项测试；3M 高斯 `P50=45.18ms, P95=59.16ms`）。
+- 全量评测产物：`experiments/20261216_task5/{report.md,metrics.json,config.yaml,git_commit.txt,noc_curves.png}`。
+- **SPIn-NeRF（10 对象）**：`LUDVIG(cont)+ray` NoC@85=`8.70` / NoC@90=`14.20` / BIoU=`21.19%`；`LUDVIG(cont)+seed` `9.70` / `14.00` / `19.74%`；`EM(pi)+ray` `13.70` / `18.50` / `9.50%`；`ExactEM(k=5,pw=5)+ray` `9.60` / `13.20` / `17.38%`。
+- **LERF-Mask（18 多视图对象，5 个单视图对象跳过）**：`LUDVIG(cont)+ray` NoC@85=`18.00` / mIoU@5=`44.46%` / BIoU=`32.75%`；`LUDVIG(cont)+seed` `17.17` / `39.16%` / `34.67%`；`EM(pi)+ray` `19.06` / `21.45%` / `8.95%`；`ExactEM(k=5,pw=5)+ray` `15.83` / `42.03%` / `31.94%`。
+- 排查记录：初版 `runner.py` 因将候选真值掩码缩放到 `downscale=2` 分辨率导致第 2 击起点击坐标减半偏移，已于 `ba60b81` 修复为上采样预测掩码至全分辨率后重跑。
