@@ -50,7 +50,7 @@ class FlashSplatBaseline:
         self._sam_predictor = None
         self._multi_instance_opt = _load_flashsplat_opt()
         self._clicks_by_view: dict[str, tuple[list[tuple[int, int]], list[int]]] = {}
-        self._masks_by_view: dict[str, Tensor] = {}
+        self._view_counts: dict[str, tuple[Tensor, Tensor]] = {}
         self._labels = torch.zeros((gs.num_gaussians,), device=gs.device, dtype=torch.float32)
 
     def setup_seconds(self) -> float:
@@ -60,7 +60,7 @@ class FlashSplatBaseline:
         if scene is not None:
             self.scene = scene
         self._clicks_by_view.clear()
-        self._masks_by_view.clear()
+        self._view_counts.clear()
         self._labels.zero_()
 
     def _get_sam_predictor(self):
@@ -69,9 +69,24 @@ class FlashSplatBaseline:
             self._sam_predictor = get_sam2_predictor()
         return self._sam_predictor
 
-    def _predict_2d_mask(self, cam: Camera, pts: list[tuple[int, int]], lbls: list[int]) -> Tensor:
+    def _predict_2d_mask(self, cam: Camera, pts: list[tuple[int, int]], lbls: list[int]) -> tuple[Tensor, Tensor]:
+        """Return ``(fg_mask, valid_mask)`` at ``scaled_hw(cam, self.downscale)``."""
+        hw = scaled_hw(cam, self.downscale)
         if self._mask_predictor is not None:
-            return self._mask_predictor(cam, pts, lbls).to(device=self.gs.device, dtype=torch.float32)
+            m = self._mask_predictor(cam, pts, lbls).to(device=self.gs.device, dtype=torch.float32)
+            return m, torch.ones_like(m)
+
+        # If view has only negative clicks, mark a local 16x16 patch as background without calling SAM2
+        if not any(l == 1 for l in lbls):
+            fg = torch.zeros(hw, device=self.gs.device, dtype=torch.float32)
+            valid = torch.zeros(hw, device=self.gs.device, dtype=torch.float32)
+            r = 8
+            for (x, y) in pts:
+                sx = int(max(0, min(hw[1] - 1, round(x / max(1, self.downscale)))))
+                sy = int(max(0, min(hw[0] - 1, round(y / max(1, self.downscale)))))
+                valid[max(0, sy - r) : min(hw[0], sy + r + 1), max(0, sx - r) : min(hw[1], sx + r + 1)] = 1.0
+            return fg, valid
+
         pred = self._get_sam_predictor()
         img = np.asarray(Image.open(cam.image_path).convert("RGB"))
         with torch.inference_mode():
@@ -83,40 +98,30 @@ class FlashSplatBaseline:
             )
         best = int(np.argmax(scores))
         m = torch.from_numpy(masks[best].astype(np.float32)).to(self.gs.device)
-        hw = scaled_hw(cam, self.downscale)
         if m.shape != hw:
             m = torch.nn.functional.interpolate(m[None, None], size=hw, mode="nearest")[0, 0]
-        return (m > 0.5).to(torch.float32)
+        fg = (m > 0.5).to(torch.float32)
+        return fg, torch.ones_like(fg)
 
     def add_click(self, cam: Camera, pixel_xy: tuple[int, int], positive: bool = True) -> None:
         pts, lbls = self._clicks_by_view.setdefault(cam.name, ([], []))
         pts.append((int(pixel_xy[0]), int(pixel_xy[1])))
         lbls.append(1 if positive else 0)
-        self._masks_by_view[cam.name] = self._predict_2d_mask(cam, pts, lbls)
+        fg_m, valid_m = self._predict_2d_mask(cam, pts, lbls)
 
-        cam_map = self.scene.camera_map()
-        clicked_cams = [cam_map[v] for v in self._masks_by_view]
+        fg_v = accumulate(
+            self.gs, [cam], lambda c: (fg_m * valid_m)[..., None], D=1, downscale=self.downscale, chunk_D=1
+        )[:, 0]
+        bg_v = accumulate(
+            self.gs, [cam], lambda c: ((1.0 - fg_m) * valid_m)[..., None], D=1, downscale=self.downscale, chunk_D=1
+        )[:, 0]
+        self._view_counts[cam.name] = (bg_v, fg_v)
 
-        fg_w = accumulate(
-            self.gs,
-            clicked_cams,
-            lambda c: self._masks_by_view[c.name][..., None],
-            D=1,
-            downscale=self.downscale,
-            chunk_D=1,
-        )[:, 0]
-        bg_w = accumulate(
-            self.gs,
-            clicked_cams,
-            lambda c: (1.0 - self._masks_by_view[c.name])[..., None],
-            D=1,
-            downscale=self.downscale,
-            chunk_D=1,
-        )[:, 0]
+        bg_w = sum(v[0] for v in self._view_counts.values())
+        fg_w = sum(v[1] for v in self._view_counts.values())
 
         all_counts = torch.stack([bg_w, fg_w], dim=0)
         opt_out = self._multi_instance_opt(all_counts, slackness=self.slackness)
-        # opt_out[1] is binary label for foreground object index 1
         self._labels = opt_out[1].to(dtype=torch.float32)
 
     @torch.no_grad()
