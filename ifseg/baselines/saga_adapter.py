@@ -17,14 +17,13 @@ from ifseg.gs.model import GaussianModel
 from ifseg.gs.render import rasterize
 
 
-def _sam2_grid_masks(cam: Camera, downscale: int = 2, grid_n: int = 8) -> Tensor:
+def _sam2_grid_masks(cam: Camera, downscale: int = 2, grid_n: int = 5) -> Tensor:
     """Generate integer instance-id map ``[H, W]`` on ``cam`` using SAM2 grid prompts."""
-    from ifseg.teacher.sam2_features import _load_sam2_predictor
+    from ifseg.teacher.sam2_features import get_sam2_predictor
 
-    pred = _load_sam2_predictor()
+    pred = get_sam2_predictor()
     img = np.asarray(Image.open(cam.image_path).convert("RGB"))
     H_orig, W_orig = img.shape[:2]
-    pred.set_image(img)
 
     xs = np.linspace(W_orig * 0.1, W_orig * 0.9, grid_n)
     ys = np.linspace(H_orig * 0.1, H_orig * 0.9, grid_n)
@@ -33,19 +32,21 @@ def _sam2_grid_masks(cam: Camera, downscale: int = 2, grid_n: int = 8) -> Tensor
     hw = scaled_hw(cam, downscale)
     id_map = torch.zeros(hw, device="cuda", dtype=torch.long)
     cur_id = 1
-    for pt in pts:
-        masks, scores, _ = pred.predict(
-            point_coords=pt[None, :],
-            point_labels=np.array([1], dtype=np.int32),
-            multimask_output=False,
-        )
-        m = torch.from_numpy(masks[0].astype(np.float32)).to("cuda")
-        if m.shape != hw:
-            m = F.interpolate(m[None, None], size=hw, mode="nearest")[0, 0]
-        mask_b = m > 0.5
-        if int(mask_b.sum().item()) > 16:
-            id_map[mask_b] = cur_id
-            cur_id += 1
+    with torch.inference_mode():
+        pred.set_image(img)
+        for pt in pts:
+            masks, scores, _ = pred.predict(
+                point_coords=pt[None, :],
+                point_labels=np.array([1], dtype=np.int32),
+                multimask_output=False,
+            )
+            m = torch.from_numpy(masks[0].astype(np.float32)).to("cuda")
+            if m.shape != hw:
+                m = F.interpolate(m[None, None], size=hw, mode="nearest")[0, 0]
+            mask_b = m > 0.5
+            if int(mask_b.sum().item()) > 16:
+                id_map[mask_b] = cur_id
+                cur_id += 1
     return id_map
 
 

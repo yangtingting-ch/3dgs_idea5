@@ -65,8 +65,8 @@ class FlashSplatBaseline:
 
     def _get_sam_predictor(self):
         if self._sam_predictor is None:
-            from ifseg.teacher.sam2_features import _load_sam2_predictor
-            self._sam_predictor = _load_sam2_predictor()
+            from ifseg.teacher.sam2_features import get_sam2_predictor
+            self._sam_predictor = get_sam2_predictor()
         return self._sam_predictor
 
     def _predict_2d_mask(self, cam: Camera, pts: list[tuple[int, int]], lbls: list[int]) -> Tensor:
@@ -74,12 +74,13 @@ class FlashSplatBaseline:
             return self._mask_predictor(cam, pts, lbls).to(device=self.gs.device, dtype=torch.float32)
         pred = self._get_sam_predictor()
         img = np.asarray(Image.open(cam.image_path).convert("RGB"))
-        pred.set_image(img)
-        masks, scores, _ = pred.predict(
-            point_coords=np.asarray(pts, dtype=np.float32),
-            point_labels=np.asarray(lbls, dtype=np.int32),
-            multimask_output=True,
-        )
+        with torch.inference_mode():
+            pred.set_image(img)
+            masks, scores, _ = pred.predict(
+                point_coords=np.asarray(pts, dtype=np.float32),
+                point_labels=np.asarray(lbls, dtype=np.int32),
+                multimask_output=True,
+            )
         best = int(np.argmax(scores))
         m = torch.from_numpy(masks[best].astype(np.float32)).to(self.gs.device)
         hw = scaled_hw(cam, self.downscale)
