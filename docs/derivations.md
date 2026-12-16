@@ -122,3 +122,18 @@ $$q_{im}^{(t+1)} \propto (a_0 - 1) + q_{im}^{(t)} \sum_p w_i(p) \frac{\pi_{pm}}{
 | **SAM2 特征尺度**（`LUDVIG(cont)` / `EM(pi)`） | `64x64` / `128x128` / `256x256` / `fused` | `92.61` / `76.75` / `65.99` / `88.47`（`EM`: `73.03` / `64.32` / `58.62` / `67.40`） | — | 高分辨率浅层特征缺乏语义，且 EM 在所有尺度均退化 |
 
 > **核心结论（C1' -> C2 范式转移）**：在特征提升阶段，**无梯度加权平均 `LUDVIG(cont)` 应作为标准连续 3D 高斯表示**；而“终止概率 × 特征一致性”的竞争归因真正发挥决定性作用的位置，是在**交互点击时刻**沿单一点击射线的多示例似然 $r_{ik} \propto w_i(p_k)\exp(\kappa \langle f_i, F_{p_k}\rangle)$（Task 5 关口中 `LERF-Mask mIoU@5` 由 `66.56%` 提升至 `73.21%`，`SPIn-NeRF NoC@85` 由 `10.20` 降至 `9.10`）。
+
+---
+
+## 4. 真实场景数值验证表（`spinnerf/1`，2026-12-16）
+
+由 `scripts/verify_special_case.py --target all --scene spinnerf/1 --out experiments/20261216_task7` 在 GPU 1（`NVIDIA GeForce RTX 4090`）上实测（600,000 高斯，约 445k 活跃高斯，`downscale=2`）：
+
+| 目标方法 | 对应 IFSeg 特例设置 | 活跃高斯数 | 皮尔逊相关系数 $r$ | MAE | 最大误差 | 掩码一致性 / IoU | 偏差来源 |
+|---|---|---:|---:|---:|---:|---:|---|
+| **LUDVIG** | `EM(T=1, a0=1.0, use_bg=False)` vs `LUDVIG(pi)` | 445,296 | **0.999987** | `2.25e-05` | `0.2753` | `0.9989`（argmax） | 背景边缘像素处 `1/alpha_p` 归一化差异 |
+| **FlashSplat** | 加权投票 `fg_w/tot_w > 0.5` vs `IFSeg(M=2, T=1, a0=1.0, use_bg=False)` | 445,416 | **0.999996** | `3.48e-05` | `0.0500` | **0.9993**（IoU） | 极少数低权边缘高斯受 `1/alpha_p` 影响 |
+| **$\text{B}^3$-Seg** | 顺序 Beta–Bernoulli（$\alpha_0=\beta_0=1$）vs `IFSeg(M=2, T=1, a0=2.0, use_bg=False)` | 445,413 | **0.999739** | `1.04e-03` | `0.1681` | **0.9993**（IoU） | 同上 `1/alpha_p` 归一化与单视角累计顺序精度差异 |
+
+诊断图见 `experiments/20261216_task7/c1_prime_diagnosis.png`，详细 JSON 见 `experiments/20261216_task7/special_cases.json`。
+

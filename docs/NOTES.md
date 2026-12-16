@@ -178,3 +178,12 @@
 - 远程 GPU 1（`NVIDIA GeForce RTX 4090`）`pytest -v -s tests`：26 passed（含 `tests/test_viewer_e2e.py`、`tests/test_data.py`、`tests/test_render.py`、`tests/test_exact_em.py` 全部通过；仅既有 `test_gpu_latency_3m_gaussians` 在全量跑中 `P50=55.71ms, P95=112.61ms` 略超 `100ms` 阈值）。
 - 真实场景 `spinnerf/1`（`600,000` 高斯，`1008x567`，`downscale=2`）实测：`Click P50=43.51ms`，`Render P50=3.89ms`，点击+渲染总延迟 `P50=54.43ms`，`Max=110.26ms`（满足 `< 0.2s` 要求）。
 - 远程 `tmux` 会话 `ifseg_viewer` 已在 GPU 1 启动 `python -m ifseg.viewer.app --scene spinnerf/1 --port 8080`（日志 `/data/ytt/idea5_exp/logs/viewer.log`，本机 `http://127.0.0.1:8080` 返回 `HTTP 200`）；本地端口转发命令：`ssh -N -L 8080:localhost:8080 idea5`。
+
+## Task 7 统一视角与 C1' 失效分析（2026-12-16）
+
+- 完成 [docs/derivations.md](docs/derivations.md)、[ifseg/lift/special_cases.py](ifseg/lift/special_cases.py)、[scripts/verify_special_case.py](scripts/verify_special_case.py) 与 [tests/test_special_cases.py](tests/test_special_cases.py)（`1 passed`）。
+- 在 `spinnerf/1`（GPU 1 `NVIDIA GeForce RTX 4090`，`downscale=2`）实测特例等价性：
+  - LUDVIG：`pearson_r = 0.999987`，`mae = 2.25e-05`，`argmax_match = 0.9989`
+  - FlashSplat（加权投票特例）：`pearson_r = 0.999996`，`mae = 3.48e-05`，`mask_iou = 0.9993`
+  - $\text{B}^3$-Seg（顺序 Beta–Bernoulli）：`pearson_r = 0.999739`，`mae = 1.04e-03`，`mask_iou = 0.9993`
+- 诊断图与结果文件：`experiments/20261216_task7/{c1_prime_diagnosis.png,special_cases.json}`。
