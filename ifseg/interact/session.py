@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import time
 from typing import Protocol
 
 import torch
+import torch.nn.functional as F
 from torch import Tensor
 
 from ifseg.config import InteractCfg
@@ -26,11 +26,7 @@ class InteractiveMethod(Protocol):
 
 
 class InteractiveSession:
-    """Stateful multi-round 3DGS interactive segmentation session.
-
-    Maintains click history, computes ray-level responsibilities, solves the MAP
-    logistic model over per-Gaussian features, and renders 2D/3D selections.
-    """
+    """Stateful multi-round 3DGS interactive segmentation session."""
 
     def __init__(
         self,
@@ -60,9 +56,18 @@ class InteractiveSession:
         self.downscale = int(downscale)
         self._setup_seconds = float(setup_time)
 
+        # Normalize spatial kernel bandwidth by median scene radius^2
+        if float(self.cfg.gamma_x) > 0.0 and gs.num_gaussians > 0:
+            center = gs.means.median(dim=0).values
+            med_r = float(torch.quantile((gs.means - center).norm(dim=-1), 0.5).item())
+            self._gamma_x_norm = float(self.cfg.gamma_x) / max(med_r ** 2, 1e-4)
+        else:
+            self._gamma_x_norm = 0.0
+
         self._teacher_cache: dict[str, Tensor] = {}
         self.clicks: list[Click] = []
-        self.theta: Tensor = default_theta0(int(self.feats.shape[1]), rho=self.cfg.rho, device=gs.device)
+        base_dim = 0 if self.cfg.query_type == "kernel" else int(self.feats.shape[1])
+        self.theta: Tensor = default_theta0(base_dim, rho=self.cfg.rho, device=gs.device)
         self._cached_scores: Tensor | None = None
 
     def setup_seconds(self) -> float:
@@ -75,7 +80,22 @@ class InteractiveSession:
             self.scene = scene
             self._teacher_cache.clear()
         self.clicks.clear()
-        self.theta = default_theta0(int(self.feats.shape[1]), rho=self.cfg.rho, device=self.gs.device)
+        base_dim = 0 if self.cfg.query_type == "kernel" else int(self.feats.shape[1])
+        self.theta = default_theta0(base_dim, rho=self.cfg.rho, device=self.gs.device)
+        self._cached_scores = None
+
+    def _refit(self) -> None:
+        self.theta = fit_click_model(
+            clicks=self.clicks,
+            feats=self.feats,
+            means=self.gs.means,
+            query_type=self.cfg.query_type,
+            gamma_f=self.cfg.gamma_f,
+            gamma_x_norm=self._gamma_x_norm,
+            rho=self.cfg.rho,
+            lam=self.cfg.lam,
+            lbfgs_steps=self.cfg.lbfgs_steps,
+        )
         self._cached_scores = None
 
     def add_click(
@@ -86,7 +106,7 @@ class InteractiveSession:
         precomputed_weights: Tensor | None = None,
         precomputed_pixel_feat: Tensor | None = None,
     ) -> None:
-        """Record a click, assign responsibilities, and refit ``theta`` via LBFGS."""
+        """Record a click, assign responsibilities, compute center, and refit ``theta``."""
         pf = (
             precomputed_pixel_feat.to(device=self.gs.device, dtype=torch.float32)
             if precomputed_pixel_feat is not None
@@ -116,8 +136,14 @@ class InteractiveSession:
             kappa=self.cfg.kappa,
             crop_size=self.cfg.crop,
             min_ray_weight=self.cfg.min_ray_weight,
+            use_topk=self.cfg.use_topk_ray,
             precomputed_weights=precomputed_weights,
         )
+        c_k = (resp[:, None] * self.feats[indices]).sum(dim=0)
+        if self.mode == "continuous":
+            c_k = F.normalize(c_k, dim=-1, eps=1e-8)
+        x_k = (resp[:, None] * self.gs.means[indices]).sum(dim=0)
+
         self.clicks.append(
             Click(
                 cam=cam,
@@ -125,35 +151,31 @@ class InteractiveSession:
                 positive=bool(positive),
                 indices=indices,
                 responsibilities=resp,
+                center_feat=c_k,
+                center_pos=x_k,
             )
         )
-        self.theta = fit_click_model(
-            clicks=self.clicks,
-            feats=self.feats,
-            rho=self.cfg.rho,
-            lam=self.cfg.lam,
-            lbfgs_steps=self.cfg.lbfgs_steps,
-        )
-        self._cached_scores = None
+        self._refit()
 
     def undo(self) -> None:
         """Remove the most recent click and refit ``theta`` from ``theta0``."""
         if not self.clicks:
             return
         self.clicks.pop()
-        self.theta = fit_click_model(
-            clicks=self.clicks,
-            feats=self.feats,
-            rho=self.cfg.rho,
-            lam=self.cfg.lam,
-            lbfgs_steps=self.cfg.lbfgs_steps,
-        )
-        self._cached_scores = None
+        self._refit()
 
     def scores(self) -> Tensor:
         """Return per-Gaussian foreground probabilities ``[N]`` in ``[0, 1]``."""
         if self._cached_scores is None:
-            self._cached_scores = score_gaussians(self.feats, self.theta)
+            self._cached_scores = score_gaussians(
+                feats=self.feats,
+                theta=self.theta,
+                means=self.gs.means,
+                clicks=self.clicks,
+                query_type=self.cfg.query_type,
+                gamma_f=self.cfg.gamma_f,
+                gamma_x_norm=self._gamma_x_norm,
+            )
         return self._cached_scores
 
     def selection(self, threshold: float = 0.5) -> Tensor:

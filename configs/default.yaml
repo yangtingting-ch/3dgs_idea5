@@ -24,6 +24,9 @@ exact_em:
 
 interact:
   representation: ludvig_cont
+  query_type: hybrid
+  gamma_f: 6.0
+  gamma_x: 0.5
   kappa: 5.0
   rho: 0.05
   lam: 0.01
@@ -31,6 +34,7 @@ interact:
   feat_source: teacher
   credit: ray
   crop: 16
+  use_topk_ray: true
   min_ray_weight: 1.0e-4
 
 eval:

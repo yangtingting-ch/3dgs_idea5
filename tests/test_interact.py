@@ -169,3 +169,24 @@ def test_gpu_latency_3m_gaussians() -> None:
     gpu_name = torch.cuda.get_device_name(0)
     print(f"\n[LATENCY 3M GS on {gpu_name}] P50={p50:.2f}ms P95={p95:.2f}ms")
     assert p95 < 100.0, f"Latency P95 {p95:.2f}ms exceeded 100ms on {gpu_name}"
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
+def test_hybrid_kernel_separates_multipart_object() -> None:
+    # Two opposite-feature foreground parts (+e0, -e0) vs background (+e1)
+    N, D = 60, 8
+    gs, scene, feats = _make_dummy_gs_and_scene(N=N, D=D)
+    feats[:20, 0] = 1.0     # part A
+    feats[20:40, 0] = -1.0  # part B (antipodal to part A: linear hyperplane cannot separate both from 0!)
+    feats[40:, 1] = 1.0     # background
+
+    sess = InteractiveSession(gs, scene, feats, cfg=InteractCfg(query_type="hybrid", gamma_f=6.0, gamma_x=0.0))
+    w0 = torch.zeros((N,), device="cuda"); w0[0] = 1.0
+    w1 = torch.zeros((N,), device="cuda"); w1[20] = 1.0
+    w2 = torch.zeros((N,), device="cuda"); w2[40] = 1.0
+    sess.add_click(scene.cameras[0], (16, 16), positive=True, precomputed_weights=w0, precomputed_pixel_feat=feats[0])
+    sess.add_click(scene.cameras[0], (16, 16), positive=True, precomputed_weights=w1, precomputed_pixel_feat=feats[20])
+    sess.add_click(scene.cameras[0], (16, 16), positive=False, precomputed_weights=w2, precomputed_pixel_feat=feats[40])
+
+    sel = sess.selection()
+    assert sel[:40].all() and not sel[40:].any()

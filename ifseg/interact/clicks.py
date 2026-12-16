@@ -8,6 +8,7 @@ import torch
 import torch.nn.functional as F
 from torch import Tensor
 
+from ifseg.cuda.topk import topk_weights
 from ifseg.data.base import Camera, Scene
 from ifseg.gs.accumulate import ray_weights
 from ifseg.gs.model import GaussianModel
@@ -26,6 +27,8 @@ class Click:
         positive: ``True`` for foreground click, ``False`` for background click.
         indices: Active Gaussian indices ``[K_act]`` int64 on device.
         responsibilities: Normalized responsibilities ``[K_act]`` float32 summing to 1.
+        center_feat: Responsibility-weighted Gaussian feature center ``[D]`` (or ``[M]``).
+        center_pos: Responsibility-weighted 3D Gaussian mean ``[3]``.
     """
 
     cam: Camera
@@ -33,6 +36,8 @@ class Click:
     positive: bool
     indices: Tensor
     responsibilities: Tensor
+    center_feat: Tensor | None = None
+    center_pos: Tensor | None = None
 
 
 def click_feature(
@@ -49,26 +54,7 @@ def click_feature(
     teacher_dir: str | None = None,
     teacher_cache: dict[str, Tensor] | None = None,
 ) -> Tensor:
-    """Extract normalized 2D feature ``F_p`` (or ``pi_p`` in discrete mode) at ``pixel_xy``.
-
-    Args:
-        gs: :class:`GaussianModel` on CUDA device.
-        scene: Target :class:`Scene`.
-        cam: Clicked :class:`Camera`.
-        pixel_xy: Pixel coordinates ``(x, y)`` in ``cam`` resolution.
-        feats: Per-Gaussian features ``[N, D]`` (continuous) or ``[N, M]`` (discrete).
-        mode: ``"continuous"`` or ``"discrete"``.
-        feat_source: ``"teacher"`` (SAM2 + PCA cached per view) or ``"rendered"``.
-        protos: Prototype matrix ``[M, D]`` required when ``mode == "discrete"`` and
-            ``feat_source == "teacher"``.
-        beta: Softmax temperature for discrete prototype assignment.
-        crop_size: Patch size for ``feat_source == "rendered"``.
-        teacher_dir: Optional teacher cache directory override.
-        teacher_cache: Optional in-memory per-camera cache ``cam.name -> [H, W, D]``.
-
-    Returns:
-        1D tensor ``[D]`` (continuous unit vector) or ``[M]`` (discrete simplex) on ``gs.device``.
-    """
+    """Extract normalized 2D feature ``F_p`` (or ``pi_p`` in discrete mode) at ``pixel_xy``."""
     px, py = int(pixel_xy[0]), int(pixel_xy[1])
     device = gs.device
 
@@ -107,6 +93,40 @@ def click_feature(
     raise ValueError(f"Unknown feat_source: {feat_source}")
 
 
+def _sparse_ray_weights(
+    gs: GaussianModel,
+    cam: Camera,
+    pixel_xy: tuple[int, int],
+    crop_size: int,
+    min_ray_weight: float,
+    use_topk: bool,
+) -> tuple[Tensor, Tensor]:
+    """Return ``(active_indices [K_act], active_weights [K_act])`` for a single pixel."""
+    if use_topk:
+        patched = crop_camera(cam, pixel_xy, size=crop_size)
+        tk = topk_weights(gs, patched, K=16, downscale=1)
+        cx = crop_size // 2
+        cy = crop_size // 2
+        ids = tk.ids[cy, cx].long()
+        ws = tk.ws[cy, cx]
+        keep = (ids >= 0) & (ws >= float(min_ray_weight))
+        if keep.any():
+            return ids[keep], ws[keep]
+        valid = ids >= 0
+        if valid.any():
+            return ids[valid][:1], ws[valid][:1].clamp_min(1e-6)
+
+    w = ray_weights(gs, cam, pixel_xy, crop_size=crop_size)
+    active = torch.where(w >= float(min_ray_weight))[0]
+    if active.numel() == 0:
+        best = int(torch.argmax(w).item())
+        return (
+            torch.tensor([best], dtype=torch.long, device=gs.device),
+            torch.ones((1,), dtype=torch.float32, device=gs.device),
+        )
+    return active, w[active]
+
+
 def ray_responsibilities(
     gs: GaussianModel,
     cam: Camera,
@@ -118,39 +138,30 @@ def ray_responsibilities(
     kappa: float = 5.0,
     crop_size: int = 16,
     min_ray_weight: float = 1e-4,
+    use_topk: bool = True,
     precomputed_weights: Tensor | None = None,
 ) -> tuple[Tensor, Tensor]:
-    """Compute sparse active Gaussian indices and normalized click responsibilities.
+    """Compute sparse active Gaussian indices and normalized click responsibilities."""
+    if precomputed_weights is not None:
+        w = precomputed_weights.to(device=gs.device, dtype=torch.float32)
+        active = torch.where(w >= float(min_ray_weight))[0]
+        if active.numel() == 0:
+            best = int(torch.argmax(w).item())
+            return (
+                torch.tensor([best], dtype=torch.long, device=gs.device),
+                torch.ones((1,), dtype=torch.float32, device=gs.device),
+            )
+        w_act = w[active]
+    else:
+        active, w_act = _sparse_ray_weights(
+            gs=gs,
+            cam=cam,
+            pixel_xy=pixel_xy,
+            crop_size=crop_size,
+            min_ray_weight=min_ray_weight,
+            use_topk=use_topk,
+        )
 
-    Args:
-        gs: :class:`GaussianModel` on CUDA device.
-        cam: Clicked :class:`Camera`.
-        pixel_xy: Pixel coordinates ``(x, y)``.
-        feats: Per-Gaussian features ``[N, D]`` (unit vectors) or ``[N, M]`` (simplex).
-        pixel_feat: Pixel target feature ``[D]`` or ``[M]`` on ``gs.device``.
-        mode: ``"continuous"`` or ``"discrete"``.
-        credit: ``"ray"`` (termination weight * feature affinity) or ``"seed"``
-            (top Gaussians summing to 50% of ray weight).
-        kappa: vMF concentration for continuous ``credit == "ray"`` (``kappa=0`` -> pure weights).
-        crop_size: Virtual crop patch size for :func:`ray_weights`.
-        min_ray_weight: Minimum weight threshold to keep a Gaussian active.
-        precomputed_weights: Optional ``[N]`` weight tensor (for unit tests).
-
-    Returns:
-        ``(indices [K_act] int64, responsibilities [K_act] float32)`` summing to 1.
-    """
-    w = (
-        precomputed_weights.to(device=gs.device, dtype=torch.float32)
-        if precomputed_weights is not None
-        else ray_weights(gs, cam, pixel_xy, crop_size=crop_size)
-    )
-    active = torch.where(w >= float(min_ray_weight))[0]
-    if active.numel() == 0:
-        # Fallback to single highest-weight Gaussian if all are tiny
-        best = int(torch.argmax(w).item())
-        return torch.tensor([best], dtype=torch.long, device=gs.device), torch.ones((1,), dtype=torch.float32, device=gs.device)
-
-    w_act = w[active]
     if credit == "seed":
         order = torch.argsort(w_act, descending=True)
         w_sorted = w_act[order]

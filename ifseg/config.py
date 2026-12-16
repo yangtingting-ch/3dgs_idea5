@@ -88,6 +88,9 @@ class InteractCfg:
     """Configuration for ray-level click likelihood and interactive session."""
 
     representation: str = "ludvig_cont"
+    query_type: str = "hybrid"
+    gamma_f: float = 6.0
+    gamma_x: float = 0.5
     kappa: float = 5.0
     rho: float = 0.05
     lam: float = 0.01
@@ -95,6 +98,7 @@ class InteractCfg:
     feat_source: str = "teacher"
     credit: str = "ray"
     crop: int = 16
+    use_topk_ray: bool = True
     min_ray_weight: float = 1e-4
 
 
