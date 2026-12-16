@@ -205,3 +205,10 @@
 - **失败案例与同卵物体统计**（`experiments/20261216_main/failure_stats.json`）：
   - 28 个多视图对象中 11 个在 20 击内未达 IoU 85%（主要为极细长物体如 `ramen/chopsticks` `5.92%` 或半透明玻璃内液体 `teatime/tea in a glass` `51.71%`）；**同卵（同类邻近）物体失败比例为 `0%`**（`< 20%`，无需额外引入 kNN 空间连通性模块）。
 - **图表产物**：`experiments/20261216_main/figs/{noc_curves_main.png,ablation_kappa_credit.png,qualitative_clicks_and_removal.png}`。
+
+## Task 9 写作缓冲与跨数据集论文汇总（2026-12-17）
+
+- 编写 [scripts/build_paper_summary.py](scripts/build_paper_summary.py) 与 [scripts/plots/plot_failures.py](scripts/plots/plot_failures.py)，汇总 Tasks 4 / 4b / 5 / 7 / 8 全部已验证实验结果，生成论文 Markdown/LaTeX 表格与失败案例可视化：
+  - `experiments/20261216_paper/paper_summary.{md,tex}`
+  - `experiments/20261216_paper/figs/failure_cases.png`（`lerf_mask/ramen:chopsticks`、`teatime:tea in a glass`、`figurines:porcelain hand`、`spinnerf/10:1` 的 GT vs 20-click 预测对比）。
+- 最终全量回归测试：`CUDA_VISIBLE_DEVICES=1 pytest -v tests`（`NVIDIA GeForce RTX 4090`）：**29 passed in 13.49s**。
