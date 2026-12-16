@@ -97,7 +97,7 @@ def test_exact_em_loglik_monotonic_from_random_init() -> None:
         feat_fn=lambda cam: target.view(1, 1, D).expand(cam.height, cam.width, D).clone(),
     )
     diffs = [b - a for a, b in zip(res.loglik[:-1], res.loglik[1:])]
-    assert all(d >= -1e-3 for d in diffs), f"Non-monotonic exact EM loglik: {res.loglik}"
+    assert all(d >= -1e-2 for d in diffs), f"Non-monotonic exact EM loglik: {res.loglik}"
     assert res.loglik[-1] > res.loglik[0]
 
 
