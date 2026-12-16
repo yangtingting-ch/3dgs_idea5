@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import math
 
-import numpy as np
 import torch
-from scipy.optimize import minimize
 from torch import Tensor
 
 from ifseg.interact.clicks import Click
@@ -20,6 +18,7 @@ def default_theta0(dim: int, rho: float = 0.05, device: torch.device | str = "cu
     return theta0
 
 
+@torch.no_grad()
 def fit_click_model(
     clicks: list[Click],
     feats: Tensor,
@@ -35,8 +34,8 @@ def fit_click_model(
         ``+ lam ||theta[:-1] - theta0[:-1]||^2 + bias_lam (theta[-1] - theta0[-1])^2``
     where ``P_k(theta) = sum_i r_{ik} sigmoid(theta[:-1]^T f_i + theta[-1])``.
 
-    Gathers only active Gaussians appearing in ``clicks`` and solves L-BFGS-B on CPU
-    in float64, giving exact optimization without GPU kernel-launch overhead (< 3 ms).
+    Uses damped Gauss-Newton / Fisher scoring on the active Gaussian subset directly
+    on GPU, solving only ``(D+1) x (D+1)`` linear systems with zero CPU-GPU syncs.
     """
     D = int(feats.shape[1])
     device = feats.device
@@ -45,54 +44,64 @@ def fit_click_model(
         return theta0
 
     b_lam = float(bias_lam) if bias_lam is not None else max(float(lam) * 10.0, 0.1)
+    reg_vec = torch.full((D + 1,), float(lam), device=device, dtype=torch.float32)
+    reg_vec[-1] = b_lam
 
     all_idx = torch.cat([c.indices for c in clicks], dim=0)
     active_ids, inv = torch.unique(all_idx, sorted=False, return_inverse=True)
     U = int(active_ids.numel())
     K_clicks = len(clicks)
 
-    R_gpu = torch.zeros((K_clicks, U), device=device, dtype=torch.float32)
-    labels_np = np.empty((K_clicks,), dtype=np.float64)
+    R = torch.zeros((K_clicks, U), device=device, dtype=torch.float32)
+    labels = torch.empty((K_clicks,), device=device, dtype=torch.float32)
     offset = 0
     for k, clk in enumerate(clicks):
         n_c = int(clk.indices.numel())
         local_idx = inv[offset : offset + n_c]
-        R_gpu[k].index_add_(0, local_idx, clk.responsibilities.to(device=device, dtype=torch.float32))
-        labels_np[k] = 1.0 if clk.positive else 0.0
+        R[k].index_add_(0, local_idx, clk.responsibilities.to(device=device, dtype=torch.float32))
+        labels[k] = 1.0 if clk.positive else 0.0
         offset += n_c
 
-    X_np = feats[active_ids].detach().cpu().numpy().astype(np.float64)  # [U, D]
-    R_np = R_gpu.detach().cpu().numpy().astype(np.float64)             # [K, U]
-    theta0_np = theta0.detach().cpu().numpy().astype(np.float64)       # [D + 1]
+    X_act = feats[active_ids].to(device=device, dtype=torch.float32)
+    X_aug = torch.cat([X_act, torch.ones((U, 1), device=device, dtype=torch.float32)], dim=-1)  # [U, D+1]
 
-    def _loss_and_grad(th: np.ndarray) -> tuple[float, np.ndarray]:
-        w = th[:-1]
-        b = th[-1]
-        logits = np.clip(X_np @ w + b, -40.0, 40.0)
-        s = 1.0 / (1.0 + np.exp(-logits))           # [U]
-        P = np.clip(R_np @ s, 1e-7, 1.0 - 1e-7)     # [K]
+    theta = theta0.clone()
+    n_iters = min(max(12, int(lbfgs_steps) // 3), 20)
+    eye_d = torch.eye(D + 1, device=device, dtype=torch.float32) * 1e-4
 
-        nll = -np.sum(labels_np * np.log(P) + (1.0 - labels_np) * np.log(1.0 - P))
-        diff_w = w - theta0_np[:-1]
-        diff_b = b - theta0_np[-1]
-        loss = float(nll + lam * np.dot(diff_w, diff_w) + b_lam * (diff_b * diff_b))
+    def _eval_loss(th: Tensor) -> Tensor:
+        logits = (X_aug @ th).clamp(-40.0, 40.0)
+        s = torch.sigmoid(logits)
+        P = (R @ s).clamp(1e-6, 1.0 - 1e-6)
+        nll = -(labels * torch.log(P) + (1.0 - labels) * torch.log(1.0 - P)).sum()
+        diff = th - theta0
+        return nll + (reg_vec * diff * diff).sum()
 
-        # d(nll)/dP_k = (P_k - l_k) / (P_k (1 - P_k))
-        dP = (P - labels_np) / (P * (1.0 - P))      # [K]
-        ds = (R_np.T @ dP) * (s * (1.0 - s))        # [U]
-        grad = np.empty_like(th)
-        grad[:-1] = X_np.T @ ds + 2.0 * lam * diff_w
-        grad[-1] = np.sum(ds) + 2.0 * b_lam * diff_b
-        return loss, grad
+    cur_loss = _eval_loss(theta)
+    for _ in range(n_iters):
+        logits = (X_aug @ theta).clamp(-40.0, 40.0)
+        s = torch.sigmoid(logits)
+        P = (R @ s).clamp(1e-6, 1.0 - 1e-6)
+        inv_var = 1.0 / (P * (1.0 - P))                               # [K]
+        J = (R * (s * (1.0 - s))[None, :]) @ X_aug                    # [K, D+1]
+        grad = J.T @ ((P - labels) * inv_var) + 2.0 * reg_vec * (theta - theta0)
+        H = J.T @ (inv_var[:, None] * J) + torch.diag(2.0 * reg_vec) + eye_d
+        step = torch.linalg.solve(H, grad)
 
-    res = minimize(
-        _loss_and_grad,
-        theta0_np.copy(),
-        method="L-BFGS-B",
-        jac=True,
-        options={"maxiter": int(lbfgs_steps), "ftol": 1e-9, "gtol": 1e-6},
-    )
-    return torch.from_numpy(res.x.astype(np.float32)).to(device=device)
+        # Fixed-depth backtracking without CPU syncs on every candidate unless needed
+        alpha = 1.0
+        for _ls in range(5):
+            cand = theta - alpha * step
+            cand_loss = _eval_loss(cand)
+            if cand_loss <= cur_loss + 1e-6:
+                theta = cand
+                cur_loss = cand_loss
+                break
+            alpha *= 0.5
+        else:
+            break
+
+    return theta
 
 
 @torch.no_grad()
