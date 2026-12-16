@@ -16,6 +16,7 @@ from ifseg.baselines import FlashSplatBaseline
 from ifseg.config import load_config
 from ifseg.data import load_scene
 from ifseg.eval.click_sim import next_click
+from ifseg.eval.runner import _resize_mask
 from ifseg.gs.model import GaussianModel
 from ifseg.gs.render import rasterize
 from ifseg.interact.session import InteractiveSession
@@ -25,7 +26,10 @@ from ifseg.teacher.sam2_features import default_teacher_dir, extract_and_cache
 def plot_noc_curves(metrics_path: Path, out_path: Path) -> None:
     data = json.loads(metrics_path.read_text(encoding="utf-8"))
     records = data["records"]
-    datasets = list(records.keys())
+    datasets = [
+        ds for ds in records.keys()
+        if any(not r.get("skipped", False) for recs in records[ds].values() for r in recs)
+    ]
     fig, axes = plt.subplots(1, len(datasets), figsize=(5.2 * len(datasets), 4.2), dpi=180)
     if len(datasets) == 1:
         axes = [axes]
@@ -128,7 +132,7 @@ def plot_qualitative_removal(out_path: Path, cfg_path: str = "configs/default.ya
             sess.add_click(cam_map[vn], xy, pos)
             for v in train_cams[:10]:
                 c = cam_map[v]
-                pred_c[v] = sess.render_mask(c)
+                pred_c[v] = _resize_mask(sess.render_mask(c), (c.height, c.width), sess.gs.device)
         rgb_full = rasterize(gs, test_cam, downscale=ds).image.clamp(0, 1).cpu().numpy()
         mask = sess.render_mask(test_cam, downscale=ds).cpu().numpy()
         keep = ~sess.selection()
