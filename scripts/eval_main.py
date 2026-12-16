@@ -158,11 +158,14 @@ def main() -> None:
             for obj in scene.objects:
                 for m_name in args.methods:
                     if m_name == "ours":
-                        factory = lambda: InteractiveSession(
-                            gs, scene, f_lud, cfg=cfg.interact, mode="continuous",
-                            feat_source="teacher", credit="ray", teacher_dir=tdir,
-                            downscale=ds, setup_sec=t_lud,
-                        )
+                        def _make_ours(fl=f_lud, tl=t_lud, td=tdir, d=ds):
+                            s = InteractiveSession(
+                                gs, scene, fl, cfg=cfg.interact, mode="continuous",
+                                feat_source="teacher", credit="ray", teacher_dir=td, downscale=d,
+                            )
+                            s.setup_seconds = lambda: float(tl)  # type: ignore[method-assign]
+                            return s
+                        factory = _make_ours
                     elif m_name == "ludvig":
                         factory = lambda: LUDVIGBaseline(
                             gs, scene, f_lud, setup_sec=t_lud, downscale=ds, teacher_dir=tdir,
