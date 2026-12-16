@@ -42,21 +42,26 @@ def _make_gt_mask_fn(scene, downscale: int):
     return _mask_fn
 
 
-def _plot_c1_prime_diagnosis(out_path: Path) -> None:
-    """Plot C1' diagnostic charts summarizing Task 4 & Task 4b findings."""
+def _plot_c1_prime_diagnosis(out_path: Path, tsweep_path: Path | None = None) -> None:
+    """Plot C1' diagnostic charts; panel 1 reads measured T-sweep JSON (no hardcoded values)."""
     fig, axes = plt.subplots(1, 3, figsize=(15, 4.5), dpi=180)
 
-    # Panel 1: EM(pi) boundary accuracy vs T on spinnerf/1
+    # Panel 1: EM(pi) boundary accuracy vs T on spinnerf/1 (from scripts/em_tsweep.py)
     ax = axes[0]
-    ts = [1, 2, 3, 5, 10]
-    em_bnd = [83.09, 77.44, 74.26, 70.11, 65.54]
-    ax.plot(ts, em_bnd, marker="o", linewidth=2, color="#d62728", label="EM(pi) [M=64, beta=20]")
-    ax.axhline(83.11, linestyle="--", color="#1f77b4", linewidth=1.5, label="LUDVIG(pi) [83.11%]")
-    ax.axhline(92.62, linestyle="-.", color="#2ca02c", linewidth=1.8, label="LUDVIG(cont) [92.62%]")
-    ax.set_title("SPIn-NeRF/1: EM(pi) Degradation vs T")
+    if tsweep_path is not None and tsweep_path.exists():
+        tw = json.loads(tsweep_path.read_text(encoding="utf-8"))
+        ts = sorted(int(t) for t in tw["em_pi"].keys())
+        em_bnd = [tw["em_pi"][str(t)]["boundary"] * 100.0 for t in ts]
+        lud_pi_b = tw["ludvig_pi"]["boundary"] * 100.0
+        lud_c_b = tw["ludvig_cont"]["boundary"] * 100.0
+        ax.plot(ts, em_bnd, marker="o", linewidth=2, color="#d62728", label="EM(pi) [M=64, beta=20]")
+        ax.axhline(lud_pi_b, linestyle="--", color="#1f77b4", linewidth=1.5, label=f"LUDVIG(pi) [{lud_pi_b:.2f}%]")
+        ax.axhline(lud_c_b, linestyle="-.", color="#2ca02c", linewidth=1.8, label=f"LUDVIG(cont) [{lud_c_b:.2f}%]")
+    else:
+        ax.text(0.5, 0.5, "T-sweep JSON missing", ha="center", va="center", transform=ax.transAxes)
+    ax.set_title("SPIn-NeRF/1: EM(pi) vs T (measured)")
     ax.set_xlabel("EM Iterations (T)")
     ax.set_ylabel("Boundary Balanced Acc (%)")
-    ax.set_ylim(60, 96)
     ax.grid(alpha=0.3)
     ax.legend(fontsize=8)
 
@@ -105,7 +110,15 @@ def main() -> None:
     parser.add_argument("--scene", default="spinnerf/1")
     parser.add_argument("--cfg", default="configs/default.yaml")
     parser.add_argument("--out", default="experiments/20261216_task7")
+    parser.add_argument("--tsweep", default="experiments/20261217_em_tsweep/em_tsweep.json")
+    parser.add_argument("--plot-only", action="store_true")
     args = parser.parse_args()
+
+    if args.plot_only:
+        Path(args.out).mkdir(parents=True, exist_ok=True)
+        _plot_c1_prime_diagnosis(Path(args.out) / "c1_prime_diagnosis.png", Path(args.tsweep))
+        print(f"Saved plot to {args.out}")
+        return
 
     cfg = load_config(args.cfg)
     dataset, scene_name = args.scene.split("/", 1)
@@ -143,7 +156,7 @@ def main() -> None:
         print(f"[B3-Seg] r={rep.pearson_r:.6f}, mae={rep.mae:.6e}, mask_iou={rep.mask_iou:.4f}")
 
     (out_dir / "special_cases.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
-    _plot_c1_prime_diagnosis(out_dir / "c1_prime_diagnosis.png")
+    _plot_c1_prime_diagnosis(out_dir / "c1_prime_diagnosis.png", Path(args.tsweep))
     print(f"Saved outputs to {out_dir}")
 
 

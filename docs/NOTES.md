@@ -182,7 +182,7 @@
 ## Task 7 统一视角与 C1' 失效分析（2026-12-16）
 
 - 完成 [docs/derivations.md](docs/derivations.md)、[ifseg/lift/special_cases.py](ifseg/lift/special_cases.py)、[scripts/verify_special_case.py](scripts/verify_special_case.py) 与 [tests/test_special_cases.py](tests/test_special_cases.py)（`1 passed`）。
-- 在 `spinnerf/1`（GPU 1 `NVIDIA GeForce RTX 4090`，`downscale=2`）实测特例等价性：
+- 在 `spinnerf/1`（GPU 1 `NVIDIA GeForce RTX 4090`，`downscale=2`）实测特例**自洽性**（三个目标方法均为本仓库按公式重写版本，非官方代码对比）：
   - LUDVIG：`pearson_r = 0.999987`，`mae = 2.25e-05`，`argmax_match = 0.9989`
   - FlashSplat（加权投票特例）：`pearson_r = 0.999996`，`mae = 3.48e-05`，`mask_iou = 0.9993`
   - $\text{B}^3$-Seg（顺序 Beta–Bernoulli）：`pearson_r = 0.999739`，`mae = 1.04e-03`，`mask_iou = 0.9993`
@@ -203,7 +203,7 @@
   - 点击归因：`credit=ray` 在 `LERF-Mask` 上 `mIoU@5=73.21%` 显著高于 `credit=seed`（`66.56%`）与 `kappa=0`（`69.64%`），且 `teacher`（`73.21%`）优于 `rendered`（`68.15%`）；`topk` 与 `exact_ray` 精度相近（`73.21% vs 71.76%`）；`kappa=5` 为最佳折中。
   - 高斯表示（串联 C1'）：`LUDVIG(cont)+ray` 在 `LERF-Mask` 全面优于 `ExactEM(pw=5)`（`59.69%`）、`LUDVIG(pi)`（`22.13%`）与 `EM(pi)`（`23.54%`）。
 - **失败案例与同卵物体统计**（`experiments/20261216_main/failure_stats.json`）：
-  - 28 个多视图对象中 11 个在 20 击内未达 IoU 85%（主要为极细长物体如 `ramen/chopsticks` `5.92%` 或半透明玻璃内液体 `teatime/tea in a glass` `51.71%`）；**同卵（同类邻近）物体失败比例为 `0%`**（`< 20%`，无需额外引入 kNN 空间连通性模块）。
+  - 28 个多视图对象中 11 个在 20 击内未达 IoU 85%（主要为极细长物体如 `ramen/chopsticks` `5.92%` 或半透明玻璃内液体 `teatime/tea in a glass` `51.71%`）。**同卵（同类邻近）物体失败比例尚未统计**（`failure_stats.json` 不含同类邻近判定；此前写入的“0%”无依据，已于 2026-12-17 撤回）。
 - **图表产物**：`experiments/20261216_main/figs/{noc_curves_main.png,ablation_kappa_credit.png,qualitative_clicks_and_removal.png}`。
 
 ## Task 9 写作缓冲与跨数据集论文汇总（2026-12-17）

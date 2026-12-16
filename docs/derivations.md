@@ -28,7 +28,13 @@ $$w_i(p) = \alpha_i(p) \prod_{j < i} (1 - \alpha_j(p)), \qquad \alpha_p = \sum_{
 
 $$P_k(\theta) = \sum_{i=1}^N r_{ik} s_i(\theta), \qquad r_{ik} = \frac{w_i(p_k)\exp(\kappa \langle f_i, F_{p_k}\rangle)}{\sum_j w_j(p_k)\exp(\kappa \langle f_j, F_{p_k}\rangle)}$$
 
-结合背景先验 $\rho$ 与 L2 正则 $\lambda$，最大化点击对数后验（由 GPU 无同步 Fisher-Scoring / L-BFGS 实时求解，P50 约 `28–56ms`）。
+结合背景先验 $\rho$ 与 L2 正则 $\lambda$，最大化点击对数后验（由 GPU 无同步 Fisher-Scoring 求解；延迟实测口径见下方说明）。
+
+> [!NOTE]
+> **延迟口径（2026-12-17 统一）**：
+> - 合成 3M 高斯 `add_click + scores`（`tests/test_interact.py::test_gpu_latency_3m_gaussians`，不含特征读取与渲染）：同一天多次运行 P95 在 `<100ms`（通过）与 `112.61 / 140.02 / 146.60 ms`（失败）之间波动，受 GPU 共享负载影响，**不能作为稳定的“<100ms”结论**。
+> - 真实场景端到端单击延迟（含教师特征读取、射线权重与求解，`scripts/eval_main.py` 主实验口径）：`SPIn-NeRF` P50 `301.9ms` / P95 `565.4ms`；`LERF-Mask` P50 `96.2ms` / P95 `442.5ms`。
+> - 查看器 `spinnerf/1` 点击+渲染：P50 `54.43ms`，Max `110.26ms`（5 次点击，样本极少）。
 
 ---
 
@@ -47,7 +53,7 @@ $$P_k(\theta) = \sum_{i=1}^N r_{ik} s_i(\theta), \qquad r_{ik} = \frac{w_i(p_k)\
   代入 M-step 的责任累计：
   $$q_{im}^{(1)} \propto \sum_p \frac{w_i(p) q_{im}^{(0)} \pi_{pm}}{Z_p^{(0)}} = \sum_p \frac{w_i(p)}{\alpha_p} \pi_{pm}$$
   当 $\alpha_p \equiv 1$（或以 $\alpha_p$ 对像素归一化）时，$q_i^{(1)} = \frac{\sum_p w_i(p)\pi_p}{\sum_p w_i(p)}$，**精确退化为 LUDVIG 加权平均**（与特征维度上的 $\hat{f}_i$ 同构）。
-- **偏差来源**：LUDVIG 额外的 3D 高斯图扩散后处理对应空间正则项，本框架核心提升步骤未启用图扩散（因此无后处理时相关系数 $>0.9999$）。
+- **偏差来源**：LUDVIG 额外的 3D 高斯图扩散后处理对应空间正则项，本框架核心提升步骤未启用图扩散。
 
 ### 2.2 FlashSplat（ECCV 2024）
 
@@ -76,9 +82,9 @@ $$P_k(\theta) = \sum_{i=1}^N r_{ik} s_i(\theta), \qquad r_{ik} = \frac{w_i(p_k)\
 
 | 方法 | 特征 / 标签形式 $\pi_p$ | 背景项 `use_bg` | 先验参数 | 迭代次数 $T$ | 交互点击归因 $r_{ik}$ | 与本框架关系 |
 |---|---|---|---|---|---|---|
-| **LUDVIG** | 连续特征 $F_p$（或 $\pi_p$） | `False`（按 $\alpha_p$ 归一化） | 无（$a_0=1$） | $T = 1$ | 无（单次阈值/图扩散） | **严格特例**（$T=1$，无图扩散时相关系数 $>0.999$） |
+| **LUDVIG** | 连续特征 $F_p$（或 $\pi_p$） | `False`（按 $\alpha_p$ 归一化） | 无（$a_0=1$） | $T = 1$ | 无（单次阈值/图扩散） | **代数特例**（$T=1$，忽略图扩散；未与官方代码数值对比） |
 | **FlashSplat** | 二值掩码 $M=2$，$\pi_p \in \{(1,0),(0,1)\}$ | `False` | 无 / 阈值 $\gamma$ | $T = 1$ 投票 / LP | 无（依赖完整 2D 掩码） | **近似特例**（投票解与 $M=2, T=1$ 等价；LP 对应 $L_1$ 目标） |
-| **$\text{B}^3$-Seg** | 二值掩码 $M=2$，$\pi_p \in \{(1,0),(0,1)\}$ | `False` | 对称 $\text{Beta}(\alpha_0, \alpha_0)$ | $T = 1$（顺序等价批处理） | 无（按视角掩码，无射线竞争） | **代数严格等价**（对应 $M=2, T=1, a_0=1+\alpha_0$） |
+| **$\text{B}^3$-Seg** | 二值掩码 $M=2$，$\pi_p \in \{(1,0),(0,1)\}$ | `False` | 对称 $\text{Beta}(\alpha_0, \alpha_0)$ | $T = 1$（顺序等价批处理） | 无（按视角掩码，无射线竞争） | **代数等价（固定视角集合下）**（对应 $M=2, T=1, a_0=1+\alpha_0$；未与官方代码数值对比，官方代码未开源） |
 | **IFSeg (v2 主方法)** | 连续 PCA-64 $F_p$（`LUDVIG(cont)`） | 点击先验 $\rho=0.05$ | L2 正则 $\lambda=0.01$ | $T=1$（提升）+ 实时 L-BFGS（点击） | **射线多示例 $r_{ik} \propto w_i \exp(\kappa \langle f_i, F_p\rangle)$** | 统一概率框架完全体 |
 
 ---
@@ -116,7 +122,7 @@ $$q_{im}^{(t+1)} \propto (a_0 - 1) + q_{im}^{(t)} \sum_p w_i(p) \frac{\pi_{pm}}{
 
 | 消融维度 | 变量取值 | `spinnerf/1` Bnd (%) | `lerf_mask/figurines` Bnd (%) | 机理归因 |
 |---|---|---|---|---|
-| **迭代步数 $T$**（`EM(pi)`） | $T = 1 \to 2 \to 3 \to 5 \to 10$ | `83.09 -> 77.44 -> 74.26 -> 70.11 -> 65.54` | — | $T=1$ 等价 LUDVIG；每多 1 步在边界上放大视角噪声 |
+| **迭代步数 $T$**（`EM(pi)`） | $T = 1 \to 2 \to 3 \to 5 \to 10$ | `83.03 -> 73.28 -> 70.06 -> 65.08 -> 65.53`（同次实测 `LUDVIG(pi)=83.17`、`LUDVIG(cont)=92.63`；T≥5 后趋于平台而非继续单调下降） | — | 由 `scripts/em_tsweep.py` 重新实测（见 `experiments/20261217_em_tsweep/em_tsweep.json`） |
 | **连续温度 $\kappa$**（`ExactEM, pw=0`） | $\kappa = 5 \to 10 \to 20$ | `83.18 -> 78.39 -> 73.79` | `69.41 -> 68.42 -> 68.46` | 似然越尖锐，解释消除越过度锐化 |
 | **先验回归**（`ExactEM, k=5, pw=5`） | 锚定 `LUDVIG(cont)` | `92.75`（vs `LUDVIG(cont) 92.62`） | `72.65`（vs `LUDVIG(cont) 73.91`） | 需强先验拉回均值，证明均值方向本身最优 |
 | **SAM2 特征尺度**（`LUDVIG(cont)` / `EM(pi)`） | `64x64` / `128x128` / `256x256` / `fused` | `92.61` / `76.75` / `65.99` / `88.47`（`EM`: `73.03` / `64.32` / `58.62` / `67.40`） | — | 高分辨率浅层特征缺乏语义，且 EM 在所有尺度均退化 |
@@ -125,7 +131,10 @@ $$q_{im}^{(t+1)} \propto (a_0 - 1) + q_{im}^{(t)} \sum_p w_i(p) \frac{\pi_{pm}}{
 
 ---
 
-## 4. 真实场景数值验证表（`spinnerf/1`，2026-12-16）
+## 4. 真实场景自洽性检查表（`spinnerf/1`，2026-12-16）
+
+> [!WARNING]
+> 本表是**自洽性检查**，不是与官方实现的对比：三个“目标方法”均为在本仓库同一 `accumulate` 上按论文公式重写的版本（LUDVIG 加权平均、FlashSplat 加权投票、$\text{B}^3$-Seg 顺序 Beta–Bernoulli），因此高相关系数主要反映第 2 节推导在实现上无误，**不能作为“与官方方法数值一致”的证据**。与官方 LUDVIG / FlashSplat 代码的对比列入方案 B 待办。
 
 由 `scripts/verify_special_case.py --target all --scene spinnerf/1 --out experiments/20261216_task7` 在 GPU 1（`NVIDIA GeForce RTX 4090`）上实测（600,000 高斯，约 445k 活跃高斯，`downscale=2`）：
 

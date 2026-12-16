@@ -41,11 +41,13 @@ def main() -> None:
             f"| {label} | {sp['NoC@85']:.2f} | {sp['mIoU@5']:.2f}% | {sp['BIoU']:.2f}% | "
             f"{lm['NoC@85']:.2f} | {lm['mIoU@5']:.2f}% | {lm['BIoU']:.2f}% | {lm['lat_p50_ms']:.1f} |"
         )
-    md.append("| $\\text{B}^3$-Seg / DivAS | — | — | — | — | — | — | 未开源（见 Task 7 理论等价性） |")
+    md.append("| $\\text{B}^3$-Seg / DivAS | — | — | — | — | — | — | 未开源 |")
+    md.append("")
+    md.append("> 注：LUDVIG / FlashSplat / SAGA 均为本仓库统一协议下的简化复现（SAGA 仅 200 步、LUDVIG 为余弦阈值启发式），不能代表官方实现性能。")
 
     md += [
         "",
-        "## 2. 统一视角特例数值验证（`spinnerf/1`, 600k 高斯）",
+        "## 2. 统一视角特例自洽性检查（`spinnerf/1`, 600k 高斯；目标方法为本仓库按公式重写，非官方代码对比）",
         "",
         "| 目标方法 | 活跃高斯数 | 皮尔逊相关系数 $r$ | MAE | 掩码一致性 / IoU |",
         "|---|---:|---:|---:|---:|",
@@ -80,7 +82,7 @@ def main() -> None:
 
     md += [
         "",
-        f"## 4. 失败案例统计（总评测 {fail_json['total_eval']} 对象，未达 IoU 85% 共 {fail_json['fail_iou85_count']} 个，同卵物体失败率 0%）",
+        f"## 4. 失败案例统计（总评测 {fail_json['total_eval']} 对象，未达 IoU 85% 共 {fail_json['fail_iou85_count']} 个；同卵物体失败率未统计）",
         "",
         "代表性困难案例：`lerf_mask/ramen:chopsticks`（IoU `5.92%`，细长物体低于 SAM2 特征步长）、`lerf_mask/teatime:tea in a glass`（IoU `51.71%`，半透明玻璃折射）、`lerf_mask/figurines:porcelain hand`（IoU `66.26%`）、`spinnerf/10:1`（IoU `76.38%`）。",
         "",
