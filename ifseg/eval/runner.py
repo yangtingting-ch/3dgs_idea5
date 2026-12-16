@@ -84,7 +84,6 @@ def run_noc(
 
     pred_cand: dict[str, Tensor] = {}
     gt_cand_raw = {v: obj.masks[v] for v in cand}
-    gt_cand_resized: dict[str, Tensor] = {}
 
     ious: list[float] = []
     bious: list[float] = []
@@ -95,7 +94,7 @@ def run_noc(
     for click_idx in range(1, int(max_clicks) + 1):
         view_name, xy, positive = next_click(
             pred_masks=pred_cand,
-            gt_masks=gt_cand_resized if gt_cand_resized else gt_cand_raw,
+            gt_masks=gt_cand_raw,
             candidate_views=cand,
             first=(click_idx == 1),
         )
@@ -129,12 +128,11 @@ def run_noc(
         if mean_iou >= stop_thresh:
             break
 
-        # Update candidate predictions for next error-driven click
+        # Update candidate predictions at full camera resolution so next_click returns full-res (x, y)
         for v in cand:
-            pred = method.render_mask(cam_map[v])
-            pred_cand[v] = pred
-            if v not in gt_cand_resized:
-                gt_cand_resized[v] = _resize_mask(obj.masks[v], pred.shape, pred.device)
+            c_cam = cam_map[v]
+            pred = method.render_mask(c_cam)
+            pred_cand[v] = _resize_mask(pred, (c_cam.height, c_cam.width), pred.device)
 
     noc = {
         f"{float(t):.2f}": compute_noc(ious, threshold=float(t), max_clicks=int(max_clicks))
