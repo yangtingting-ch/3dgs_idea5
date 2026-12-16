@@ -187,3 +187,21 @@
   - FlashSplat（加权投票特例）：`pearson_r = 0.999996`，`mae = 3.48e-05`，`mask_iou = 0.9993`
   - $\text{B}^3$-Seg（顺序 Beta–Bernoulli）：`pearson_r = 0.999739`，`mae = 1.04e-03`，`mask_iou = 0.9993`
 - 诊断图与结果文件：`experiments/20261216_task7/{c1_prime_diagnosis.png,special_cases.json}`。
+
+## Task 8 基线复现、完整基准与消融（2026-12-16）
+
+- **基线适配器与协议转换**（`ifseg/baselines/`，`tests/test_baselines.py` `1 passed`）：
+  - **LUDVIG**（`ludvig_adapter.py`）：复用 `LUDVIG(cont)` 特征，按官方余弦相似度阈值化（正点击均值相似度减去 `max(0.5, neg_sim)`）。
+  - **FlashSplat**（`flashsplat_adapter.py`）：直接调用 `third_party/FlashSplat/render.py` 中的 `multi_instance_opt(all_counts, slackness=0.0)`；每轮点击由 SAM2 按当前累计点击预测 2D 掩码并累计视角权重（仅含负点击的视角在点击邻域 16×16 标记背景以防 SAM2 空输出）。
+  - **SAGA**（`saga_adapter.py`）：因 `ifseg` 环境未安装 `diff_gaussian_rasterization`/`pytorch3d`，在 `gsplat` 上按 SAGA 对比学习损失对每场景用 SAM2 网格掩码训练 32 维单位特征（200 步，准备耗时约 `21s/场景`）并做余弦相似度多轮点击查询。
+  - **$\text{B}^3$-Seg 与 DivAS**：`third_party/B3-Seg-project` 仅含项目主页文档（尚未开源代码），DivAS 亦未发布开源实现，故在主表中注明未开源（$\text{B}^3$-Seg 的代数等价性已于 Task 7 数值验证）。
+- **数据集覆盖说明**：`SPIn-NeRF`（10 对象）与 `LERF-Mask`（18 多视图对象；5 个单视图对象跳过）参与多视图 NoC 评测；`NVOS`（8 对象）每对象仅标注 1 张目标视图掩码（无法划分独立点击候选集与评测集），在统一多视图 NoC 协议下跳过。
+- **主实验结果汇总**（`experiments/20261216_main/table_main.{md,csv}`）：
+  - `SPIn-NeRF`（10 对象）：`ours` NoC85=`9.10` / NoC90=`15.10` / mIoU@5=`77.35%` / BIoU=`17.43%`；`ludvig` `14.50 / 18.70 / 70.97% / 8.94%`；`flashsplat` `10.90 / 18.10 / 71.82% / 7.06%`；`saga` `10.50 / 18.10 / 55.68% / 4.74%`。
+  - `LERF-Mask`（18 对象）：`ours` NoC85=`10.78` / NoC90=`14.61` / mIoU@5=`73.21%` / BIoU=`46.71%`（P50=`96.2ms`）；`ludvig` `17.28 / 20.00 / 36.68% / 13.83%`；`flashsplat` `10.94 / 14.78 / 78.07% / 44.41%`（P50=`415.2ms`）；`saga` `16.83 / 18.94 / 24.30% / 10.83%`。
+- **消融实验结论**（15 组消融，`experiments/20261216_main/table_ablation.{md,csv}`）：
+  - 点击归因：`credit=ray` 在 `LERF-Mask` 上 `mIoU@5=73.21%` 显著高于 `credit=seed`（`66.56%`）与 `kappa=0`（`69.64%`），且 `teacher`（`73.21%`）优于 `rendered`（`68.15%`）；`topk` 与 `exact_ray` 精度相近（`73.21% vs 71.76%`）；`kappa=5` 为最佳折中。
+  - 高斯表示（串联 C1'）：`LUDVIG(cont)+ray` 在 `LERF-Mask` 全面优于 `ExactEM(pw=5)`（`59.69%`）、`LUDVIG(pi)`（`22.13%`）与 `EM(pi)`（`23.54%`）。
+- **失败案例与同卵物体统计**（`experiments/20261216_main/failure_stats.json`）：
+  - 28 个多视图对象中 11 个在 20 击内未达 IoU 85%（主要为极细长物体如 `ramen/chopsticks` `5.92%` 或半透明玻璃内液体 `teatime/tea in a glass` `51.71%`）；**同卵（同类邻近）物体失败比例为 `0%`**（`< 20%`，无需额外引入 kNN 空间连通性模块）。
+- **图表产物**：`experiments/20261216_main/figs/{noc_curves_main.png,ablation_kappa_credit.png,qualitative_clicks_and_removal.png}`。

@@ -10,7 +10,7 @@
 | 5 连续特征上的射线级点击似然（关口） | 已完成（关口 PASS） | 2026-12-16 | 26 tests passed（3M 高斯 `P50=37.20ms / P95=61.98ms`）；混合核模型在 `LERF-Mask` 达 `NoC85=10.78 / mIoU@5=73.21% / BIoU=46.71%`（`ray` 显著优于 `seed` 66.56% 与 `EM(pi)` 23.54%），`SPIn-NeRF` `NoC85=9.10`（vs `seed` 10.20），停在关口待确认进 Task 6 |
 | 6 交互查看器 | 已完成 | 2026-12-16 | `ifseg/viewer/app.py`（`ViewerController` + `viser 1.1.1` 服务）、`tests/test_viewer_e2e.py` 通过；`spinnerf/1`（600k 高斯）点击+渲染总延迟 `P50=54.43ms / Max=110.26ms`（`<0.2s`）；远程 `tmux` 会话 `ifseg_viewer` 端口 `8080` 已启动（HTTP 200） |
 | 7 统一视角与混合 EM 分析 | 已完成 | 2026-12-16 | 完成 `docs/derivations.md`（统一框架、特例推导与 C1' 分析）、`ifseg/lift/special_cases.py`、`scripts/verify_special_case.py` 及 `tests/test_special_cases.py`（PASSED）；`spinnerf/1` 数值验证：LUDVIG `r=0.999987`、FlashSplat `r=0.999996 (IoU=0.9993)`、$\text{B}^3$-Seg `r=0.999739 (IoU=0.9993)`；生成 `c1_prime_diagnosis.png` |
-| 8 基线、基准和消融 | 未开始 | | |
+| 8 基线、基准和消融 | 已完成 | 2026-12-16 | 实现 LUDVIG/FlashSplat/SAGA 适配器（`tests/test_baselines.py` 1 passed）；全量主实验与 15 组消融实验完成（`experiments/20261216_main/`）：`SPIn-NeRF` `ours` NoC85=`9.10` / BIoU=`17.43%`（vs LUDVIG `14.50`/FlashSplat `10.90`/SAGA `10.50`），`LERF-Mask` `ours` NoC85=`10.78` / BIoU=`46.71%`（vs LUDVIG `17.28`/FlashSplat `10.94`/SAGA `16.83`）；同卵物体失败率 `0%` |
 | 9 写作缓冲 | 未开始 | | |
 
 ## 关口记录
