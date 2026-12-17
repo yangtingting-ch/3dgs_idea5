@@ -225,3 +225,30 @@
   - `spinnerf dev (n=3)`：`ray` NoC@85=`7.67 [4.00, 13.33]` / mIoU@1=`10.43%` / mIoU@5=`80.70%`（vs `seed` `8.78 / 9.00% / 80.91%`，Wilcoxon `p=0.2500`）。
   - `lerf_mask dev (n=5)`：`ray` NoC@85=`11.80 [6.13, 17.47]` / mIoU@1=`47.52%` / mIoU@5=`69.40%`（vs `seed` `11.40 / 45.23% / 71.40%`，Wilcoxon `p=0.2500`）。
   - `nvos dev (n=2)`：`ray` mIoU=`87.37% [81.56, 93.19]` / PixelAcc=`96.33%` / BIoU=`16.30%`（vs `seed` `87.31% / 96.30% / 15.84%`，Wilcoxon `p=0.5000`）。
+
+## 方案 B — B2 官方基线与 SAM2 视频传播强基线（2026-12-17）
+
+- **新增官方/强基线适配器**：
+  - `ifseg/baselines/ludvig_official.py`（`LUDVIGOfficialBaseline`）：直接调用 `third_party/ludvig/utils/graph.py`（`query_neighbors`、`energy_fn`），复现 `GraphDiffusionSeg`（SAM2 掩码反渲染初始化 + `LogisticRegression(C=0.01)` + `binarize=1e-5` 稀疏 kNN 图扩散）。
+  - `ifseg/baselines/sam2_prop_adapter.py`（`SAM2PropBaseline`）：调用 `third_party/sam2` 的 `build_sam2_video_predictor`（`sam2.1_hiera_large.pt`），在点击视图出掩码后向前后传播至 20 个训练视图，再用 `third_party/FlashSplat` 的 `multi_instance_opt` 提升到 3D 高斯。
+  - `ifseg/baselines/flashsplat_adapter.py`（`FlashSplatBaseline`）：调用 `third_party/FlashSplat/render.py` 的 `multi_instance_opt(all_counts, slackness=0.0)`。
+- **关口 B2 `dev` 集评测结果**（`experiments/20261217_b2_dev/report.md`，GPU 1 `NVIDIA GeForce RTX 4090`）：
+  - `SPIn-NeRF dev (n=3: 1, 4, book)`：
+    - `sam2_prop`：NoC@85=`7.33` / mIoU@1=`83.59%` / mIoU@5=`84.60%` / BIoU=`12.44%` / P50=`4266.6ms`
+    - `flashsplat`：NoC@85=`7.33` / mIoU@1=`83.56%` / mIoU@5=`62.25%` / BIoU=`9.65%` / P50=`189.0ms`
+    - `ludvig_official`：NoC@85=`7.33` / mIoU@1=`83.54%` / mIoU@5=`59.05%` / BIoU=`14.92%` / P50=`1606.1ms`
+    - `ours_v2`：NoC@85=`7.67` / mIoU@1=`10.20%` / mIoU@5=`81.79%` / BIoU=`19.76%` / P50=`144.9ms`
+  - `LERF-Mask dev (n=5: teatime)`：
+    - `sam2_prop`：NoC@85=`5.20` / mIoU@1=`82.34%` / mIoU@5=`86.33%` / BIoU=`50.06%` / P50=`4351.3ms`
+    - `flashsplat`：NoC@85=`12.40` / mIoU@1=`64.67%` / mIoU@5=`82.09%` / BIoU=`44.96%` / P50=`224.9ms`
+    - `ludvig_official`：NoC@85=`20.00` / mIoU@1=`33.97%` / mIoU@5=`30.28%` / BIoU=`18.54%` / P50=`636.4ms`
+    - `ours_v2`：NoC@85=`11.40` / mIoU@1=`44.74%` / mIoU@5=`78.12%` / BIoU=`50.71%` / P50=`34.2ms`
+  - `NVOS dev (n=2: fern, flower)`：
+    - `sam2_prop`：mIoU=`88.87%` / PixelAcc=`96.73%` / BIoU=`17.59%` / P50=`3979.1ms`
+    - `ours_v2`：mIoU=`87.77%` / PixelAcc=`96.43%` / BIoU=`17.25%` / P50=`37.0ms`
+    - `ludvig_official`：mIoU=`85.85%` / PixelAcc=`95.99%` / BIoU=`14.58%` / P50=`1198.4ms`
+    - `flashsplat`：mIoU=`73.66%` / PixelAcc=`92.65%` / BIoU=`11.63%` / P50=`346.4ms`
+- **数量级核对与偏差说明**：
+  - `LUDVIG` 在 `spinnerf/4` 首击达 `95.5%`、NVOS dev 达 `85.85%`（`Acc 95.99%`），与原论文（arXiv:2410.14462）报告的 SPIn-NeRF ~93% / NVOS ~90–93% 处于同一量级（偏差来源：我们使用 SAM2 替代原论文 DINOv2-ViT-g 滑窗特征，且在单次点击协议下未用原论文 Li 自适应阈值后处理）。
+  - `FlashSplat` 在 `spinnerf` 首击 `83.56%`（单视图掩码提升），在 `NVOS` 上因仅提升参考单视角掩码而无多视图传播故为 `73.66%`；加上 `SAM2` 视频传播后（`sam2_prop`）在 NVOS 提升至 `88.87%`，与 FlashSplat 论文多视图掩码提升量级一致。
+  - 现有远程环境 `/data/ytt/idea3/gaussian_graph_seg/runtime/standard_3dgs` 已具备 `diff_gaussian_rasterization` 与 `simple_knn`，但 `pytorch3d` 尚未安装；SAGA 官方完整训练（需 `pytorch3d`）如 B4 需要可单独补齐或引用原论文自报数字（SPIn-NeRF ~92.9% / NVOS ~90.9%）。
