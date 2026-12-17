@@ -138,13 +138,15 @@ class SAM2PropBaseline:
                     hw = scaled_hw(c, self.downscale)
                     if m.shape != hw:
                         m = F.interpolate(m[None, None], size=hw, mode="nearest")[0, 0]
-                    masks_by_fidx[out_fidx] = m
+                    masks_by_fidx[out_fidx] = m.detach().cpu()
 
-        valid_cams = [self._frame_cams[i] for i in sorted(masks_by_fidx.keys())]
+        # Convert inference tensors to normal autograd-compatible CUDA tensors outside inference_mode
+        masks_cuda = {k: v.to(device=self.gs.device, dtype=torch.float32).clone() for k, v in masks_by_fidx.items()}
+        valid_cams = [self._frame_cams[i] for i in sorted(masks_cuda.keys())]
         fg_w = accumulate(
             self.gs,
             valid_cams,
-            lambda c: masks_by_fidx[self._cam_to_fidx[c.name]][..., None],
+            lambda c: masks_cuda[self._cam_to_fidx[c.name]][..., None],
             D=1,
             downscale=self.downscale,
             chunk_D=1,
@@ -152,7 +154,7 @@ class SAM2PropBaseline:
         bg_w = accumulate(
             self.gs,
             valid_cams,
-            lambda c: (1.0 - masks_by_fidx[self._cam_to_fidx[c.name]])[..., None],
+            lambda c: (1.0 - masks_cuda[self._cam_to_fidx[c.name]])[..., None],
             D=1,
             downscale=self.downscale,
             chunk_D=1,

@@ -142,24 +142,26 @@ class LUDVIGOfficialBaseline:
             d_reg = torch.norm(self.feats - reg_proto, dim=-1)
             reg_sim = self._energy_fn(d_reg, self.reg_bandwidth, pos_mask)
 
-        # 3. Official GraphDiffusion similarity + sparse power iteration
+        # 3. Official GraphDiffusionSeg similarity + binarize=1e-5 + sparse diffusion
         sim = self._energy_fn(self._feat_dists, self.feature_bandwidth, pos_mask)
         nb_t = torch.from_numpy(self._knn_idx).to(device=device, dtype=torch.long)
         sim = sim * torch.sqrt(reg_sim[nb_t] * reg_sim[:, None])
+        sim = (sim > 1e-5).to(dtype=torch.float32)
 
-        # Normalize rows/cols and diffuse via sparse matrix multiply (memory-safe for N=600k)
-        d_left = sim.sum(dim=1, keepdim=True) + 1e-8
+        d_left = sim.sum(dim=1, keepdim=True).clamp_min(1.0)
         sim = sim / d_left
 
         f_cur = (pos_mask.float() * Z).clamp_min(0.0)
         f_cur = f_cur / f_cur.sum().clamp_min(1e-8)
         for _ in range(self.num_iterations):
             f_next = (sim * f_cur[nb_t]).sum(dim=1)
-            f_cur = f_next / f_next.sum().clamp_min(1e-8)
+            s_sum = f_next.sum()
+            if float(s_sum) < 1e-12:
+                break
+            f_cur = f_next / s_sum
 
-        # Combine diffused support with reg_sim as in GraphDiffusionSeg.__call__
-        out = ((f_cur > 1e-7).float() * reg_sim).clamp(0.0, 1.0)
-        # If diffusion support is too sparse on single click, fall back to reg_sim
+        # Combine diffused support (f_cur > 0) with reg_sim as in official GraphDiffusionSeg.__call__
+        out = ((f_cur > 0.0).float() * reg_sim).clamp(0.0, 1.0)
         if float((out > 0.5).float().mean().item()) < 1e-5:
             out = reg_sim
         self._scores = out
