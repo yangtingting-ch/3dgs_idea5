@@ -57,24 +57,27 @@ class SAM2PropBaseline:
         self._cam_to_fidx: dict[str, int] = {}
         self._frame_dir: Path | None = None
         self._state = None
-        self._clicks_by_frame: dict[int, tuple[list[tuple[float, float]], list[int]]] = {}
+        self._clicks_by_cam: dict[str, tuple[list[tuple[float, float]], list[int]]] = {}
         self._labels = torch.zeros((gs.num_gaussians,), device=gs.device, dtype=torch.float32)
 
     def setup_seconds(self) -> float:
         return 0.0
 
-    def _prepare_frames(self, extra_cam: Camera | None = None) -> None:
+    def _prepare_frames(self) -> None:
         train_cams = list(self.scene.cameras_by_split("train"))
         if len(train_cams) > self.max_frames:
             idx = np.linspace(0, len(train_cams) - 1, self.max_frames, dtype=int)
             selected = [train_cams[i] for i in idx]
         else:
-            selected = train_cams
+            selected = list(train_cams)
 
-        if extra_cam is not None and all(c.name != extra_cam.name for c in selected):
-            selected.append(extra_cam)
+        cam_map = self.scene.camera_map()
+        sel_names = {c.name for c in selected}
+        for cname in sorted(self._clicks_by_cam.keys()):
+            if cname not in sel_names and cname in cam_map:
+                selected.append(cam_map[cname])
+                sel_names.add(cname)
 
-        # Keep existing state if camera set unchanged
         if self._state is not None and [c.name for c in selected] == [c.name for c in self._frame_cams]:
             return
 
@@ -82,7 +85,8 @@ class SAM2PropBaseline:
         self._cam_to_fidx = {c.name: i for i, c in enumerate(self._frame_cams)}
 
         cache_root = Path(os.environ.get("IFSEG_CACHE", "/tmp/ifseg_cache"))
-        fdir = cache_root / "sam2_video_frames" / self.scene.dataset / f"{self.scene.name}_n{len(selected)}"
+        sig = f"n{len(selected)}_{abs(hash(tuple(c.name for c in selected))) % 100000}"
+        fdir = cache_root / "sam2_video_frames" / self.scene.dataset / f"{self.scene.name}_{sig}"
         fdir.mkdir(parents=True, exist_ok=True)
         for i, c in enumerate(self._frame_cams):
             dst = fdir / f"{i:05d}.jpg"
@@ -100,26 +104,26 @@ class SAM2PropBaseline:
     def reset(self, scene: Scene | None = None) -> None:
         if scene is not None:
             self.scene = scene
-        self._clicks_by_frame.clear()
+        self._clicks_by_cam.clear()
         self._labels.zero_()
         if self._state is not None:
             pred = get_sam2_video_predictor()
             pred.reset_state(self._state)
 
     def add_click(self, cam: Camera, pixel_xy: tuple[int, int], positive: bool = True) -> None:
-        self._prepare_frames(extra_cam=cam)
-        fidx = self._cam_to_fidx[cam.name]
-        # Scale coordinates if saved JPEG was downscaled by 2x
         scale = 0.5 if cam.width > 1200 else 1.0
-        pts, lbls = self._clicks_by_frame.setdefault(fidx, ([], []))
+        pts, lbls = self._clicks_by_cam.setdefault(cam.name, ([], []))
         pts.append((float(pixel_xy[0]) * scale, float(pixel_xy[1]) * scale))
         lbls.append(1 if positive else 0)
+
+        self._prepare_frames()
+        anchor_fidx = self._cam_to_fidx[cam.name]
 
         pred = get_sam2_video_predictor()
         with torch.inference_mode():
             pred.reset_state(self._state)
-            anchor_fidx = fidx
-            for fi, (f_pts, f_lbls) in self._clicks_by_frame.items():
+            for cname, (f_pts, f_lbls) in self._clicks_by_cam.items():
+                fi = self._cam_to_fidx[cname]
                 pred.add_new_points_or_box(
                     inference_state=self._state,
                     frame_idx=fi,

@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 import torch
 import torch.nn.functional as F
+from PIL import Image
 from sklearn.linear_model import LogisticRegression
 from torch import Tensor
 
@@ -15,6 +16,7 @@ from ifseg.data.base import Camera, Scene
 from ifseg.gs.accumulate import accumulate, scaled_hw
 from ifseg.gs.model import GaussianModel
 from ifseg.gs.render import rasterize
+from ifseg.teacher.sam2_features import get_sam2_predictor
 
 
 def _import_ludvig_graph():
@@ -96,31 +98,47 @@ class LUDVIGOfficialBaseline:
         device = self.gs.device
         N, K = self._knn_idx.shape
 
-        # 1. Inverse-render 2D click patches -> initial_features (+1 / -1) and weights Z
-        by_cam: dict[str, tuple[Camera, list[tuple[int, int, bool]]]] = {}
+        # 1. Generate 2D mask per clicked view via SAM2 (matching official LUDVIG dif_SPIn/dif_NVOS),
+        # then inverse-render (+1 fg / -1 bg) to get initial_features and weights Z.
+        by_cam: dict[str, tuple[Camera, list[tuple[int, int]], list[int]]] = {}
         for cam, (x, y), pos in self._clicks:
-            by_cam.setdefault(cam.name, (cam, []))[1].append((x, y, pos))
+            entry = by_cam.setdefault(cam.name, (cam, [], []))
+            entry[1].append((x, y))
+            entry[2].append(1 if pos else 0)
 
         cams_list = [v[0] for v in by_cam.values()]
+        sam = get_sam2_predictor()
+        masks_by_cam: dict[str, Tensor] = {}
+        for cname, (c, pts, lbls) in by_cam.items():
+            hw = scaled_hw(c, self.downscale)
+            if not any(l == 1 for l in lbls):
+                m = torch.zeros(hw, device=device, dtype=torch.float32)
+                masks_by_cam[cname] = -torch.ones_like(m)
+                continue
+            img = np.asarray(Image.open(c.image_path).convert("RGB"))
+            with torch.inference_mode():
+                sam.set_image(img)
+                ms, scs, _ = sam.predict(
+                    point_coords=np.asarray(pts, dtype=np.float32),
+                    point_labels=np.asarray(lbls, dtype=np.int32),
+                    multimask_output=True,
+                )
+            best = int(np.argmax(scs))
+            m_cpu = torch.from_numpy(ms[best].astype(np.float32))
+            m = m_cpu.to(device=device)
+            if m.shape != hw:
+                m = F.interpolate(m[None, None], size=hw, mode="nearest")[0, 0]
+            masks_by_cam[cname] = torch.where(m > 0.5, 1.0, -1.0)
 
         def _click_map(c: Camera) -> Tensor:
-            hw = scaled_hw(c, self.downscale)
-            m = torch.zeros((*hw, 2), device=device, dtype=torch.float32)
-            r = self.patch_radius
-            for x, y, pos in by_cam[c.name][1]:
-                sx = int(max(0, min(hw[1] - 1, round(x / max(1, self.downscale)))))
-                sy = int(max(0, min(hw[0] - 1, round(y / max(1, self.downscale)))))
-                y0, y1 = max(0, sy - r), min(hw[0], sy + r + 1)
-                x0, x1 = max(0, sx - r), min(hw[1], sx + r + 1)
-                m[y0:y1, x0:x1, 0] = 1.0 if pos else -1.0
-                m[y0:y1, x0:x1, 1] = 1.0
-            return m
+            signed = masks_by_cam[c.name]
+            return torch.stack([signed, torch.ones_like(signed)], dim=-1)
 
         acc = accumulate(self.gs, cams_list, _click_map, D=2, downscale=self.downscale, chunk_D=2)
         init_f = acc[:, 0]
         Z = acc[:, 1]
-        pos_mask = init_f > 1e-5
-        neg_mask = init_f < -1e-5
+        pos_mask = init_f > 0.1 * Z.clamp_min(1e-6)
+        neg_mask = init_f < -0.1 * Z.clamp_min(1e-6)
 
         if not pos_mask.any():
             self._scores.zero_()
