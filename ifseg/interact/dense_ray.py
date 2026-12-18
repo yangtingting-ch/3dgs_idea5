@@ -115,8 +115,33 @@ class DenseRaySession:
             prob = prob.to(device=device, dtype=torch.float32)
             return prob, torch.ones_like(prob), float(conf)
 
-        # Negative-only clicks on a view: mark local background patch without calling SAM2
-        if not any(l == 1 for l in lbls):
+        # On subsequent views (when 3D state already exists), condition SAM2 with the
+        # current 3D projected mask + high-confidence anchor point so SAM2 refines the
+        # whole object instead of collapsing to a single clicked subpart.
+        has_3d = len(self._view_evidence) > 0 and float(self._scores.max().item()) > 0.5
+        prompt_pts = list(pts)
+        prompt_lbls = list(lbls)
+        mask_input = None
+
+        if has_3d:
+            cur_3d = self.render_mask(cam, downscale=self.downscale)
+            if int(cur_3d.sum().item()) >= 16:
+                # Build 256x256 SAM2 low-res logit mask input from current 3D projection
+                cur_low = F.interpolate(
+                    cur_3d[None, None].float(), size=(256, 256), mode="bilinear", align_corners=False
+                )[0, 0]
+                mask_input = ((cur_low * 2.0 - 1.0) * 4.0).cpu().numpy()[None, :, :]
+                # If this view only has negative clicks so far, add one interior positive anchor
+                # from the 3D projection so SAM2 preserves the object while cutting out the FP.
+                if not any(l == 1 for l in prompt_lbls):
+                    ys, xs = torch.where(cur_3d)
+                    cy = float(ys.float().mean().item()) * self.downscale
+                    cx = float(xs.float().mean().item()) * self.downscale
+                    prompt_pts.append((int(cx), int(cy)))
+                    prompt_lbls.append(1)
+
+        # Fallback if still no positive point at all
+        if not any(l == 1 for l in prompt_lbls):
             prob = torch.zeros(hw, device=device, dtype=torch.float32)
             valid = torch.zeros(hw, device=device, dtype=torch.float32)
             r = self.cfg.neg_patch_radius
@@ -133,13 +158,13 @@ class DenseRaySession:
                 pred.set_image(img)
                 self._sam_embed_cam = cam.name
             masks, scores, low_res_logits = pred.predict(
-                point_coords=np.asarray(pts, dtype=np.float32),
-                point_labels=np.asarray(lbls, dtype=np.int32),
-                multimask_output=True,
+                point_coords=np.asarray(prompt_pts, dtype=np.float32),
+                point_labels=np.asarray(prompt_lbls, dtype=np.int32),
+                mask_input=mask_input,
+                multimask_output=(mask_input is None),
             )
         best = int(np.argmax(scores))
-        # 3D-consistent candidate selection among SAM2 multimasks when 3D state already exists
-        if len(self._view_evidence) > 0 and masks.shape[0] > 1:
+        if has_3d and masks.shape[0] > 1:
             cur_3d = self.render_mask(cam, downscale=self.downscale).float()
             best_score = -1.0
             for mi in range(masks.shape[0]):
@@ -154,7 +179,6 @@ class DenseRaySession:
                     best_score = comb
                     best = mi
         conf = float(np.clip(scores[best], 0.1, 1.0))
-        # Use soft probability from SAM2 logits when available, else binary mask
         logits_t = torch.from_numpy(low_res_logits[best].astype(np.float32)).to(device=device)
         prob_low = torch.sigmoid(logits_t / max(self.cfg.mask_temp, 1e-3))
         prob = F.interpolate(prob_low[None, None], size=hw, mode="bilinear", align_corners=False)[0, 0]
@@ -253,23 +277,31 @@ class DenseRaySession:
         if int(active.sum().item()) < 8 or float(e_pos.sum().item()) < 1e-4 or float(e_neg.sum().item()) < 1e-4:
             return torch.full((self.gs.num_gaussians,), 0.5, device=self.gs.device, dtype=torch.float32)
 
-        # Preserve natural class prevalence (critical for small objects in 360-degree scenes)
-        # while scaling total evidence to a fixed budget so L2 regularization is scale-invariant.
-        scale = 2000.0 / e_tot[active].sum().clamp_min(1e-6)
-        w_pos = e_pos[active] * scale
-        w_neg = e_neg[active] * scale
+        # Sqrt-tempered class prevalence: prevents 99:1 background domination on unseen views
+        # while avoiding 50:50 over-segmentation of distant room background in 360-degree scenes.
+        pos_sum = e_pos[active].sum().clamp_min(1e-6)
+        neg_sum = e_neg[active].sum().clamp_min(1e-6)
+        raw_p = float((pos_sum / (pos_sum + neg_sum)).item())
+        target_p = min(0.5, max(0.08, math.sqrt(max(raw_p, 1e-4))))
+        budget = 2000.0
+        w_pos = e_pos[active] * (budget * target_p / pos_sum)
+        w_neg = e_neg[active] * (budget * (1.0 - target_p) / neg_sum)
         w_tot = w_pos + w_neg
         y_soft = w_pos / w_tot.clamp_min(1e-12)
 
-        # Build design matrix with optional 3D radial distance to positive-evidence centroid
+        # Build design matrix with 3D radial distance to positive-evidence centroid
+        rad_gate = None
         if self.cfg.use_spatial_feats:
             means = self.gs.means.to(device=self.gs.device, dtype=torch.float32)
             pos_w = e_pos / e_pos.sum().clamp_min(1e-8)
             mu_pos = (means * pos_w[:, None]).sum(dim=0, keepdim=True)
             dist = torch.norm(means - mu_pos, dim=-1, keepdim=True)
             sigma_pos = torch.sqrt(((dist ** 2) * pos_w[:, None]).sum()).clamp_min(0.1)
-            rad_feat = (dist / sigma_pos).clamp(0.0, 5.0) * self.cfg.spatial_scale
+            norm_d = dist / sigma_pos
+            rad_feat = norm_d.clamp(0.0, 5.0) * self.cfg.spatial_scale
             X_full = torch.cat([self._X[:, :-1], rad_feat, self._X[:, -1:]], dim=-1)
+            # Soft spatial envelope suppresses far-away (>3.5 sigma) identical-looking background
+            rad_gate = torch.exp(-0.5 * (norm_d[:, 0] / 3.5).clamp_min(0.0) ** 4)
         else:
             X_full = self._X
 
@@ -289,7 +321,10 @@ class DenseRaySession:
             theta = theta - step
 
         self._theta = theta
-        return torch.sigmoid((X_full @ theta).clamp(-20.0, 20.0))
+        s_prior = torch.sigmoid((X_full @ theta).clamp(-20.0, 20.0))
+        if rad_gate is not None:
+            s_prior = s_prior * rad_gate
+        return s_prior
 
     @torch.no_grad()
     def add_click(self, cam: Camera, pixel_xy: tuple[int, int], positive: bool = True) -> None:
