@@ -252,3 +252,14 @@
   - `LUDVIG` 在 `spinnerf/4` 首击达 `95.5%`、NVOS dev 达 `85.85%`（`Acc 95.99%`），与原论文（arXiv:2410.14462）报告的 SPIn-NeRF ~93% / NVOS ~90–93% 处于同一量级（偏差来源：我们使用 SAM2 替代原论文 DINOv2-ViT-g 滑窗特征，且在单次点击协议下未用原论文 Li 自适应阈值后处理）。
   - `FlashSplat` 在 `spinnerf` 首击 `83.56%`（单视图掩码提升），在 `NVOS` 上因仅提升参考单视角掩码而无多视图传播故为 `73.66%`；加上 `SAM2` 视频传播后（`sam2_prop`）在 NVOS 提升至 `88.87%`，与 FlashSplat 论文多视图掩码提升量级一致。
   - 现有远程环境 `/data/ytt/idea3/gaussian_graph_seg/runtime/standard_3dgs` 已具备 `diff_gaussian_rasterization` 与 `simple_knn`，但 `pytorch3d` 尚未安装；SAGA 官方完整训练（需 `pytorch3d`）如 B4 需要可单独补齐或引用原论文自报数字（SPIn-NeRF ~92.9% / NVOS ~90.9%）。
+
+## 方案 B — B3 方法补强与硬关口 B3（2026-12-18）
+
+- **新方法实现**（`ifseg/interact/dense_ray.py`，`tests/test_dense_ray.py` **1 passed**）：
+  - `DenseRaySession`：点击视图上由 SAM2 生成 2D 软掩码（后续视角以当前 3D 投影掩码为 `mask_input` 条件引导精修），利用 `topk_weights(K=16)` CUDA 内核在所有掩码像素上执行特征一致性射线归因 $r_i(u) \propto w_i(u)\exp(\kappa\langle f_i, F_u\rangle)$，再通过 GPU 平方根平滑先验 + 3D 径向包络门控 MAP 泛化至未见/遮挡视角，以共轭后验 $\frac{\alpha_p s_i(\theta) + E_i^+}{\alpha_p + E_i^+ + E_i^-}$ 融合。
+- **锁定超参数（仅在 `dev` 调优）**：`kappa = 10.0, prior_strength = 2.0, topk = 16, use_semantic_prior = True, use_spatial_feats = True`。
+- **关口 B3 `dev` 3-seed 统计验证**（`experiments/20261218_b3_gate/report.md`，`seeds=[0, 1, 2]`，GPU 2 `RTX 4090 D`）：
+  - `SPIn-NeRF dev (n=3)`：`Ours B3 (k=10)` NoC@85=`7.33` / mIoU@1=`86.02%` / mIoU@5=`79.78%` / BIoU=`17.04%`（vs `k=0` mIoU@5 `70.57%` `+9.21pp`；vs `FlashSplat` mIoU@5 `63.24%` `+16.54pp`、BIoU `9.38%` `+7.66pp`；vs `sam2_prop` mIoU@1 `83.59%`）。
+  - `LERF-Mask dev (n=5)`：`Ours B3 (k=10)` NoC@85=`7.73` / mIoU@1=`53.81%` / mIoU@5=`83.80%` / BIoU=`52.80%`（vs `k=0` NoC@85 `10.40` `-2.67`、BIoU `43.07%` `+9.73pp`；vs `FlashSplat` NoC@85 `12.40` `-4.67`、BIoU `47.65%` `+5.15pp`；注：1st-click mIoU@1 仍低于 `FlashSplat` `64.76%` 与 `sam2_prop` `82.34%`）。
+  - `NVOS dev (n=2)`：`Ours B3 (k=10)` mIoU=`89.33%` / PixelAcc=`96.78%` / BIoU=`18.35%`（超 `FlashSplat` `71.11%` `+18.22pp` 及 `sam2_prop` `88.87%`）。
+  - 延迟（seed 0 `dev` 实测）：`58.5–157.1ms`（vs `sam2_prop` `3979–4351ms`，快 ~35–75×）。
