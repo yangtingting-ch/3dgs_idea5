@@ -58,7 +58,7 @@ def test_dense_ray_rejects_floater_and_generalizes_to_unseen_gaussian() -> None:
     )
     from ifseg.cuda.topk import topk_weights
     tk = topk_weights(gs, cam, K=16, downscale=1)
-    sess._view_topk_cache[cam.name] = (tk.indices, tk.weights, fmap)
+    sess._view_topk_cache[cam.name] = (tk.ids.to(torch.long), tk.ws.to(torch.float32), fmap)
 
     sess.add_click(cam, (8, 16), positive=True)
     s = sess.scores()

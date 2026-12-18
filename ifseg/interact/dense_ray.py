@@ -94,13 +94,15 @@ class DenseRaySession:
         if cam.name in self._view_topk_cache:
             return self._view_topk_cache[cam.name]
         tk = topk_weights(self.gs, cam, K=self.cfg.topk, downscale=self.downscale)
-        hw = tk.indices.shape[:2]
+        ids = tk.ids.to(dtype=torch.long)
+        ws = tk.ws.to(dtype=torch.float32)
+        hw = ids.shape[:2]
         fmap = load_features(self.scene, cam, hw, out_dir=self.teacher_dir).to(
             device=self.gs.device, dtype=torch.float32
         )
         fmap = F.normalize(fmap, dim=-1)
-        self._view_topk_cache[cam.name] = (tk.indices, tk.weights, fmap)
-        return tk.indices, tk.weights, fmap
+        self._view_topk_cache[cam.name] = (ids, ws, fmap)
+        return ids, ws, fmap
 
     def _predict_soft_mask(
         self, cam: Camera, pts: list[tuple[int, int]], lbls: list[int]
