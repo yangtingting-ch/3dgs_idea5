@@ -135,9 +135,24 @@ class DenseRaySession:
             masks, scores, low_res_logits = pred.predict(
                 point_coords=np.asarray(pts, dtype=np.float32),
                 point_labels=np.asarray(lbls, dtype=np.int32),
-                multimask_output=(len(pts) == 1),
+                multimask_output=True,
             )
         best = int(np.argmax(scores))
+        # 3D-consistent candidate selection among SAM2 multimasks when 3D state already exists
+        if len(self._view_evidence) > 0 and masks.shape[0] > 1:
+            cur_3d = self.render_mask(cam, downscale=self.downscale).float()
+            best_score = -1.0
+            for mi in range(masks.shape[0]):
+                m_t = torch.from_numpy(masks[mi].astype(np.float32)).to(device=device)
+                if m_t.shape != hw:
+                    m_t = F.interpolate(m_t[None, None], size=hw, mode="nearest")[0, 0]
+                inter = float(((m_t > 0.5) & (cur_3d > 0.5)).sum().item())
+                union = float(((m_t > 0.5) | (cur_3d > 0.5)).sum().item())
+                iou_3d = inter / max(union, 1.0)
+                comb = 0.5 * iou_3d + 0.5 * float(np.clip(scores[mi], 0.0, 1.0))
+                if comb > best_score:
+                    best_score = comb
+                    best = mi
         conf = float(np.clip(scores[best], 0.1, 1.0))
         # Use soft probability from SAM2 logits when available, else binary mask
         logits_t = torch.from_numpy(low_res_logits[best].astype(np.float32)).to(device=device)
@@ -232,21 +247,33 @@ class DenseRaySession:
 
     @torch.no_grad()
     def _solve_3d_map(self, e_pos: Tensor, e_neg: Tensor) -> Tensor:
-        """Fit weighted logistic MAP on active Gaussians via GPU Newton-Raphson (zero CPU sync)."""
+        """Fit natural-prevalence weighted logistic MAP with 3D radial proximity gate on GPU."""
         e_tot = e_pos + e_neg
         active = e_tot > 1e-4
         if int(active.sum().item()) < 8 or float(e_pos.sum().item()) < 1e-4 or float(e_neg.sum().item()) < 1e-4:
             return torch.full((self.gs.num_gaussians,), 0.5, device=self.gs.device, dtype=torch.float32)
 
-        # Balance positive and negative total evidence so small objects aren't swamped by large background
-        pos_sum = e_pos[active].sum().clamp_min(1e-6)
-        neg_sum = e_neg[active].sum().clamp_min(1e-6)
-        w_pos = e_pos[active] * (0.5 / pos_sum)
-        w_neg = e_neg[active] * (0.5 / neg_sum)
+        # Preserve natural class prevalence (critical for small objects in 360-degree scenes)
+        # while scaling total evidence to a fixed budget so L2 regularization is scale-invariant.
+        scale = 2000.0 / e_tot[active].sum().clamp_min(1e-6)
+        w_pos = e_pos[active] * scale
+        w_neg = e_neg[active] * scale
         w_tot = w_pos + w_neg
         y_soft = w_pos / w_tot.clamp_min(1e-12)
 
-        X_a = self._X[active]
+        # Build design matrix with optional 3D radial distance to positive-evidence centroid
+        if self.cfg.use_spatial_feats:
+            means = self.gs.means.to(device=self.gs.device, dtype=torch.float32)
+            pos_w = e_pos / e_pos.sum().clamp_min(1e-8)
+            mu_pos = (means * pos_w[:, None]).sum(dim=0, keepdim=True)
+            dist = torch.norm(means - mu_pos, dim=-1, keepdim=True)
+            sigma_pos = torch.sqrt(((dist ** 2) * pos_w[:, None]).sum()).clamp_min(0.1)
+            rad_feat = (dist / sigma_pos).clamp(0.0, 5.0) * self.cfg.spatial_scale
+            X_full = torch.cat([self._X[:, :-1], rad_feat, self._X[:, -1:]], dim=-1)
+        else:
+            X_full = self._X
+
+        X_a = X_full[active]
         D = X_a.shape[1]
         reg = torch.full((D,), float(self.cfg.lam), device=self.gs.device, dtype=torch.float32)
         reg[-1] = 1e-4  # Minimal regularization on bias
@@ -255,7 +282,6 @@ class DenseRaySession:
         for _ in range(self.cfg.newton_steps):
             logits = (X_a @ theta).clamp(-20.0, 20.0)
             p = torch.sigmoid(logits)
-            # Weighted negative log-likelihood gradient & Hessian
             grad = X_a.T @ (w_tot * (p - y_soft)) + reg * theta
             hess_w = (w_tot * p * (1.0 - p)).clamp_min(1e-8)
             H = (X_a * hess_w[:, None]).T @ X_a + torch.diag(reg)
@@ -263,7 +289,7 @@ class DenseRaySession:
             theta = theta - step
 
         self._theta = theta
-        return torch.sigmoid((self._X @ theta).clamp(-20.0, 20.0))
+        return torch.sigmoid((X_full @ theta).clamp(-20.0, 20.0))
 
     @torch.no_grad()
     def add_click(self, cam: Camera, pixel_xy: tuple[int, int], positive: bool = True) -> None:
