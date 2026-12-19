@@ -149,6 +149,12 @@ def main() -> None:
 
             for obj in scene.objects:
                 for m in all_methods:
+                    if m == "ours_v2":
+                        shared_topk.clear()
+                        torch.cuda.empty_cache()
+                    if m == "sam2_prop":
+                        lud_holder[0] = None
+                        torch.cuda.empty_cache()
                     m_seeds = args.seeds if m in fast_methods else [0]
                     factory = _make_factory(m, gs, scene, feats, secs, tdir, ds, shared_topk, lud_holder, sam_holder)
                     for seed in m_seeds:
@@ -234,6 +240,12 @@ def main() -> None:
         sam_holder = [None]
 
         for m in all_methods:
+            if m == "ours_v2":
+                shared_topk.clear()
+                torch.cuda.empty_cache()
+            if m == "sam2_prop":
+                lud_holder[0] = None
+                torch.cuda.empty_cache()
             m_seeds = args.seeds if m in fast_methods else [0]
             factory = _make_factory(m, gs, scene, feats, secs, tdir, ds, shared_topk, lud_holder, sam_holder)
             n_pts = 5 if m == "sam2_prop" else 10

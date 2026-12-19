@@ -74,7 +74,7 @@ class LUDVIGOfficialBaseline:
         # Chunked pairwise L2 feature distances (mathematically identical to GraphDiffusion.precompute_similarities)
         N, K = knn_idx.shape
         dists = torch.empty((N, K), device=self.gs.device, dtype=torch.float32)
-        chunk = 16384
+        chunk = 4096
         for s in range(0, N, chunk):
             e = min(N, s + chunk)
             nb = torch.from_numpy(knn_idx[s:e]).to(self.gs.device, dtype=torch.long)
