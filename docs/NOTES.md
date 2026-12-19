@@ -268,3 +268,14 @@
 
 - **事前定义**：同一场景内若存在共享同一物体类别名词的多个标注对象，则判定为**同卵（同类邻近）物体**。在 `configs/splits.yaml` 的 `test` 集（共 26 个对象）中，同卵物体清单事前锁定为 4 个：`lerf_mask/figurines` 下的 `green apple`、`red apple`、`green toy chair`、`red toy chair`（`SPIn-NeRF` 与 `NVOS` 每场景仅 1 个标注对象，`lerf_mask/ramen` 6 个对象类别均互异）。
 - **统计口径**：在 `test` 集 3-seed 平均结果上，分别报告总失败率（`final_iou < 0.85` 占比）与同卵物体失败率（上述 4 对象中 `final_iou < 0.85` 占比）。
+
+## 方案 B — B4 封闭 `test` 集冻结结果（2026-12-20）
+
+- **冻结产物**：`experiments/20261220_b4_test/{table_test.md,table_test.csv,latency.json,failure_stats.json,metrics.json}`（`metrics.json` 保留在远程，汇总表与统计已同步本地）。
+- **封闭 `test` 集主结果（26 个未调参对象；快速方法 3-seed `[0,1,2]`，重型基线 `ludvig_official` / `sam2_prop` seed 0）**：
+  - `SPIn-NeRF test (n=7)`：`ours_b3` NoC@85=`8.67` / mIoU@1=`64.22%` / mIoU@5=`76.43%` / BIoU=`12.87%`（P50=`199.1ms`）；vs `FlashSplat`（`13.43 / 61.82% / 67.65% / 4.82%`，BIoU `p=0.0156`）；vs `SAM2Prop`（`9.29 / 68.98% / 58.82% / 4.24%`，mIoU@5 `p=0.0312`、BIoU `p=0.0156`，P50=`5337.1ms`）。
+  - `LERF-Mask test (n=13)`：`ours_b3` NoC@85=`5.18` / mIoU@1=`75.50%` / mIoU@5=`82.21%` / BIoU=`53.26%`（P50=`140.1ms`）；vs `FlashSplat`（`10.51 / 60.72% / 74.83% / 44.92%`，mIoU@1 `p=0.0061`）；vs `SAM2Prop`（`4.92 / 67.41% / 81.60% / 54.95%`，P50=`5554.1ms`）；vs `ablation_noprior`（NoC@85 `-9.36, p=0.0244`；mIoU@1 `+22.16pp, p=0.0024`；BIoU `+14.47pp, p=0.0012`）。
+  - `NVOS test (n=6)`：`ours_b3` mIoU=`89.11% [80.80, 96.09]` / PixelAcc=`98.50%` / BIoU=`25.08%`（P50=`108.6ms`），全面领先 `SAM2Prop`（`81.62% / 97.12% / 21.35%`，P50=`5670.7ms`）、`LUDVIGOfficial`（`83.96%`）、`ours_v2`（`79.08%`）与 `FlashSplat`（`69.52%`，`p=0.0312`）。
+- **诚实消融归因**：在封闭 `test` 集上，决定性且统计显著（三基准均 `p <= 0.0312`）的增益来自 **3D 语义-空间 MAP 先验共轭融合 + 3D 引导 SAM2 精修**（`ours_b3` vs `ablation_noprior` / `ours_v2` / `FlashSplat`）；而 `kappa=10` vs `kappa=0` 在 `test` 集上无显著差异（`p >= 0.4375`），因为 3D 语义 MAP 已在后验融合阶段完成了漂浮物与背景高斯的语义过滤。
+- **100-click 分项延迟**（`spinnerf/2`, `NVIDIA GeForce RTX 4090 D` 共享负载下实测，见 `latency.json`）：`sam2_cached_view` P50 `19.84ms` / P95 `62.60ms`；`sam2_new_view` P50 `388.17ms` / P95 `583.78ms`；`ray_attribution` P50 `194.54ms` / P95 `335.47ms`；`map_solve` P50 `59.64ms` / P95 `130.08ms`；`render_mask` P50 `6.91ms` / P95 `27.39ms`；`total_cached_view` P50 `312.79ms` / P95 `449.08ms`。
+- **失败案例与同卵统计**（`failure_stats.json`）：总失败 `7/26 (26.92%)`；事前登记同卵物体失败 `0/4 (0.0%)`。
