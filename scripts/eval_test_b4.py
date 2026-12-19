@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import gc
 import json
 import os
 import time
@@ -119,10 +120,21 @@ def main() -> None:
             return lambda: sam_holder[0]
         raise ValueError(m)
 
+    ckpt_dir = out_dir / "checkpoints"
+    ckpt_dir.mkdir(parents=True, exist_ok=True)
+
     # 1. SPIn-NeRF test (7 scenes) & LERF-Mask test (2 scenes, 13 multi-view objects)
     for ds_name in ("spinnerf", "lerf_mask"):
         recs = {m: [] for m in all_methods}
         for s_name in splits[ds_name]["test"]:
+            ckpt_p = ckpt_dir / f"{ds_name}_{s_name}.json"
+            if ckpt_p.exists():
+                cached = json.loads(ckpt_p.read_text(encoding="utf-8"))
+                for m in all_methods:
+                    recs[m].extend(cached.get(m, []))
+                print(f"[RESUME] Loaded cached {ds_name}/{s_name}")
+                continue
+
             scene = load_scene(ds_name, s_name)
             gs = GaussianModel.load(scene.gs_path, device="cuda")
             tdir = str(default_teacher_dir(scene.dataset, scene.name))
@@ -130,6 +142,7 @@ def main() -> None:
             ds = 4 if scene.cameras[0].width > 2000 else cfg.em.downscale
             feats, secs = _load_or_lift(gs, scene, cfg, ds, tdir)
 
+            scene_recs = {m: [] for m in all_methods}
             shared_topk: dict = {}
             lud_holder: list = [None]
             sam_holder: list = [None]
@@ -151,9 +164,18 @@ def main() -> None:
                             r["scene"] = s_name
                             r["object"] = obj.object_id
                             r["seed"] = seed
+                            scene_recs[m].append(r)
                             recs[m].append(r)
                             if seed == 0:
                                 print(f"[{ds_name}/{s_name}:{obj.object_id}] {m:16s} NoC85={r['noc']['0.85']:2d} mIoU@1={r['ious'][0]*100:5.1f}% mIoU@5={r['ious'][min(4,len(r['ious'])-1)]*100:5.1f}% BIoU={r['final_biou']*100:5.1f}%")
+                    torch.cuda.empty_cache()
+
+            ckpt_p.write_text(json.dumps(scene_recs, indent=2), encoding="utf-8")
+            shared_topk.clear()
+            lud_holder[0] = None
+            sam_holder[0] = None
+            del gs, feats
+            gc.collect()
             torch.cuda.empty_cache()
 
         obj_keys = sorted({(r["scene"], r["object"]) for r in recs["ours_b3"]})
@@ -191,6 +213,14 @@ def main() -> None:
     # 2. NVOS test (6 objects)
     nvos_recs = {m: [] for m in all_methods}
     for s_name in splits["nvos"]["test"]:
+        ckpt_p = ckpt_dir / f"nvos_{s_name}.json"
+        if ckpt_p.exists():
+            cached = json.loads(ckpt_p.read_text(encoding="utf-8"))
+            for m in all_methods:
+                nvos_recs[m].extend(cached.get(m, []))
+            print(f"[RESUME] Loaded cached nvos/{s_name}")
+            continue
+
         scene = load_scene("nvos", s_name)
         gs = GaussianModel.load(scene.gs_path, device="cuda")
         tdir = str(default_teacher_dir(scene.dataset, scene.name))
@@ -198,6 +228,7 @@ def main() -> None:
         ds = 4 if scene.cameras[0].width > 2000 else cfg.em.downscale
         feats, secs = _load_or_lift(gs, scene, cfg, ds, tdir)
 
+        scene_recs = {m: [] for m in all_methods}
         shared_topk = {}
         lud_holder = [None]
         sam_holder = [None]
@@ -208,9 +239,18 @@ def main() -> None:
             n_pts = 5 if m == "sam2_prop" else 10
             for seed in m_seeds:
                 r = eval_nvos_object(factory, scene, n_pos=n_pts, n_neg=n_pts, seed=seed, boundary_dilation=cfg.eval.boundary_dilation)
+                scene_recs[m].append(r)
                 nvos_recs[m].append(r)
                 if seed == 0:
                     print(f"[NVOS/{s_name}] {m:16s} IoU={r['iou']*100:5.2f}% Acc={r['pixel_acc']*100:5.2f}% BIoU={r['biou']*100:5.2f}%")
+            torch.cuda.empty_cache()
+
+        ckpt_p.write_text(json.dumps(scene_recs, indent=2), encoding="utf-8")
+        shared_topk.clear()
+        lud_holder[0] = None
+        sam_holder[0] = None
+        del gs, feats
+        gc.collect()
         torch.cuda.empty_cache()
 
     nvos_scenes = splits["nvos"]["test"]
