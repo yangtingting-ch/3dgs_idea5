@@ -263,3 +263,8 @@
   - `LERF-Mask dev (n=5)`：`Ours B3 (k=10)` NoC@85=`7.73` / mIoU@1=`53.81%` / mIoU@5=`83.80%` / BIoU=`52.80%`（vs `k=0` NoC@85 `10.40` `-2.67`、BIoU `43.07%` `+9.73pp`；vs `FlashSplat` NoC@85 `12.40` `-4.67`、BIoU `47.65%` `+5.15pp`；注：1st-click mIoU@1 仍低于 `FlashSplat` `64.76%` 与 `sam2_prop` `82.34%`）。
   - `NVOS dev (n=2)`：`Ours B3 (k=10)` mIoU=`89.33%` / PixelAcc=`96.78%` / BIoU=`18.35%`（超 `FlashSplat` `71.11%` `+18.22pp` 及 `sam2_prop` `88.87%`）。
   - 延迟（seed 0 `dev` 实测）：`58.5–157.1ms`（vs `sam2_prop` `3979–4351ms`，快 ~35–75×）。
+
+## 方案 B — B4 同卵物体判定标准（事前登记，评测 `test` 集前锁定）
+
+- **事前定义**：同一场景内若存在共享同一物体类别名词的多个标注对象，则判定为**同卵（同类邻近）物体**。在 `configs/splits.yaml` 的 `test` 集（共 26 个对象）中，同卵物体清单事前锁定为 4 个：`lerf_mask/figurines` 下的 `green apple`、`red apple`、`green toy chair`、`red toy chair`（`SPIn-NeRF` 与 `NVOS` 每场景仅 1 个标注对象，`lerf_mask/ramen` 6 个对象类别均互异）。
+- **统计口径**：在 `test` 集 3-seed 平均结果上，分别报告总失败率（`final_iou < 0.85` 占比）与同卵物体失败率（上述 4 对象中 `final_iou < 0.85` 占比）。
