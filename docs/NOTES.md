@@ -279,3 +279,11 @@
 - **诚实消融归因**：在封闭 `test` 集上，决定性且统计显著（三基准均 `p <= 0.0312`）的增益来自 **3D 语义-空间 MAP 先验共轭融合 + 3D 引导 SAM2 精修**（`ours_b3` vs `ablation_noprior` / `ours_v2` / `FlashSplat`）；而 `kappa=10` vs `kappa=0` 在 `test` 集上无显著差异（`p >= 0.4375`），因为 3D 语义 MAP 已在后验融合阶段完成了漂浮物与背景高斯的语义过滤。
 - **100-click 分项延迟**（`spinnerf/2`, `NVIDIA GeForce RTX 4090 D` 共享负载下实测，见 `latency.json`）：`sam2_cached_view` P50 `19.84ms` / P95 `62.60ms`；`sam2_new_view` P50 `388.17ms` / P95 `583.78ms`；`ray_attribution` P50 `194.54ms` / P95 `335.47ms`；`map_solve` P50 `59.64ms` / P95 `130.08ms`；`render_mask` P50 `6.91ms` / P95 `27.39ms`；`total_cached_view` P50 `312.79ms` / P95 `449.08ms`。
 - **失败案例与同卵统计**（`failure_stats.json`）：总失败 `7/26 (26.92%)`；事前登记同卵物体失败 `0/4 (0.0%)`。
+
+## 方案 B — B5 论文终稿汇总与演示视频（2026-12-20）
+
+- 新增 [scripts/build_paper_b5.py](scripts/build_paper_b5.py)（全部数字直接从冻结 B4 `metrics.json`、`latency.json`、`failure_stats.json`、`em_tsweep.json` 与 `special_cases.json` 自动生成，杜绝手抄）与 [scripts/record_viewer_demo.py](scripts/record_viewer_demo.py)（无界面离屏录屏 `DenseRaySession` 在 `spinnerf/2` 上的 3 次交互点击、多视角高亮与 `~selection()` 删除预览）。
+- 最终产物（均已拉取本地）：
+  - `experiments/20261220_b5_paper/paper_final.{md,tex}`（表 1 主实验、表 2 配对 Wilcoxon 检验、表 3 100-click 分项延迟、表 4 C1' EM T-sweep、表 5 自洽性检查）。
+  - `experiments/20261220_b5_paper/figs/{noc_curves_test.png,ablation_bars_test.png,latency_breakdown.png}`。
+  - `experiments/20261220_b5_paper/viewer_demo.mp4`（58 帧，504×283 @ 10fps，1.3 MB）。
