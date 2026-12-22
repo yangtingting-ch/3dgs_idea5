@@ -32,7 +32,8 @@ def _make_synthetic_scene(device: str = "cuda"):
         width=64,
         height=64,
         K=torch.tensor([[64.0, 0.0, 32.0], [0.0, 64.0, 32.0], [0.0, 0.0, 1.0]], dtype=torch.float32),
-        w2c=torch.eye(4, dtype=torch.float32),
+        viewmat=torch.eye(4, dtype=torch.float32),
+        split="train",
     )
     scene = Scene(dataset="synth", name="s0", gs_path="", cameras=[cam], objects=[])
     M = 64
