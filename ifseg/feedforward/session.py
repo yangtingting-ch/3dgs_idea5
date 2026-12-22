@@ -58,9 +58,14 @@ class FeedForward3DGSSession:
         device = gs.device
         self._vox_coord = vox_cache["voxel_coord"].to(device=device, dtype=torch.float32)
         self._vox_feat = F.normalize(vox_cache["voxel_feat"].to(device=device, dtype=torch.float32), dim=-1)
-        self._vox_qual = vox_cache["voxel_quality"].to(device=device, dtype=torch.float32)
+        self._vox_qual = vox_cache["voxel_quality"].to(device=device, dtype=torch.float32).clone()
         self._inverse = vox_cache["inverse"].to(device=device, dtype=torch.long)
         self._M = int(self._vox_coord.shape[0])
+        # Use per-voxel maximum Gaussian opacity so a solid surface voxel is never mislabeled as
+        # a low-opacity floater just because an arbitrary transparent Gaussian appeared first in the voxel.
+        max_op = torch.zeros((self._M,), device=device, dtype=torch.float32)
+        max_op.scatter_reduce_(0, self._inverse, gs.opacities.to(device=device, dtype=torch.float32).clamp(0.0, 1.0), reduce="amax", include_self=False)
+        self._vox_qual[:, 0] = max_op
 
         # Precompute coarse super-tokens once per scene
         self._super_cache = build_super_tokens(
@@ -184,13 +189,16 @@ class FeedForward3DGSSession:
                         best = mi
 
         conf = float(np.clip(scores[best], 0.1, 1.0))
-        logits_t = torch.from_numpy(low_res_logits[best].astype(np.float32)).to(device=device)
-        prob_low = torch.sigmoid(logits_t / max(self.cfg.mask_temp, 1e-3))
-        prob = F.interpolate(prob_low[None, None], size=hw, mode="bilinear", align_corners=False)[0, 0].clamp(0.0, 1.0)
+        # Use SAM2's sharp mask mapped to [0.05, 0.95] (matches F2 training distribution and avoids
+        # soft-logit background dilution of foreground voxel probabilities).
+        m_bin = torch.from_numpy(masks[best].astype(np.float32)).to(device=device)
+        if m_bin.shape != hw:
+            m_bin = F.interpolate(m_bin[None, None], size=hw, mode="nearest")[0, 0]
+        prob = (m_bin * 0.90 + 0.05).clamp(0.0, 1.0)
 
         # Collapse guard: if SAM2 collapses to near-empty despite positive clicks, restrict valid
         # support to local click patches so all-zero background rays do not wipe out 3D state.
-        if float((prob > 0.5).sum().item()) < 16.0:
+        if float((m_bin > 0.5).sum().item()) < 16.0:
             valid = torch.zeros(hw, device=device, dtype=torch.float32)
             r = self.cfg.neg_patch_radius
             for (x, y) in pts:
@@ -233,7 +241,7 @@ class FeedForward3DGSSession:
                 wc = w_a[s:e]
                 pc = p_a[s:e]
                 vc = v_a[s:e]
-                valid_k = (ic >= 0) & (wc > 1e-7)
+                valid_k = (ic >= 0) & (wc >= 0.05)
                 ic_safe = ic.clamp_min(0)
                 vox_c = self._inverse[ic_safe]
                 contrib = wc * valid_k.float() * (conf * vc[:, None])

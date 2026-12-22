@@ -105,29 +105,45 @@ def voxelize_3dgs(
     coord: Tensor,
     grid_size: float = 0.02,
     max_voxels: int = 300_000,
+    opacity: Tensor | None = None,
 ) -> tuple[Tensor, Tensor, Tensor]:
     """Voxelize 3D Gaussian centers into unique integer grid coordinates.
 
+    When ``opacity`` is provided, picks the highest-opacity Gaussian as each voxel's representative.
     Returns:
-        ``(unique_idx [M], grid_coord [M, 3] int32, inverse [N] int64)`` where
-        ``unique_idx`` picks one representative Gaussian per occupied voxel and
-        ``inverse`` maps every original Gaussian back to its voxel index in ``[0, M)``.
+        ``(unique_idx [M], grid_coord [M, 3] int32, inverse [N] int64)``.
     """
     c_np = coord.detach().cpu().numpy().astype(np.float64)
-    c_min = c_np.min(axis=0, keepdims=True)
+    if opacity is not None:
+        order = np.argsort(-opacity.detach().cpu().numpy().reshape(-1))
+        inv_order = np.empty_like(order)
+        inv_order[order] = np.arange(order.shape[0])
+        c_ord = c_np[order]
+    else:
+        order = None
+        inv_order = None
+        c_ord = c_np
+
+    c_min = c_ord.min(axis=0, keepdims=True)
     # Adapt grid_size slightly if scene is huge (e.g., outdoor SPIn-NeRF) so voxel count stays bounded
     gs = float(grid_size)
     for _ in range(5):
-        gc = np.floor((c_np - c_min) / gs).astype(np.int64)
+        gc = np.floor((c_ord - c_min) / gs).astype(np.int64)
         # Pack 3D grid coords into unique keys via structured view
         gc_contig = np.ascontiguousarray(gc)
         row_view = gc_contig.view(np.dtype((np.void, gc_contig.dtype.itemsize * 3))).ravel()
-        _, unique_idx, inverse = np.unique(row_view, return_index=True, return_inverse=True)
-        if unique_idx.shape[0] <= max_voxels:
+        _, u_ord, inv_ord = np.unique(row_view, return_index=True, return_inverse=True)
+        if u_ord.shape[0] <= max_voxels:
             break
         gs *= 1.5
 
-    grid_coord = gc[unique_idx].astype(np.int32)
+    grid_coord = gc[u_ord].astype(np.int32)
+    if order is not None and inv_order is not None:
+        unique_idx = order[u_ord]
+        inverse = inv_ord[inv_order]
+    else:
+        unique_idx = u_ord
+        inverse = inv_ord
     return (
         torch.from_numpy(unique_idx.astype(np.int64)),
         torch.from_numpy(grid_coord),
