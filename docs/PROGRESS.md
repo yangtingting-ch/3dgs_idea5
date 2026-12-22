@@ -29,7 +29,7 @@
 | 阶段 | 状态 | 完成日期 | 关键结果 / 产物 |
 |---|---|---|---|
 | F1 数据与主干打通 | 已完成（关口 F1） | 2026-12-22 | 实现 `ifseg/feedforward/{dataset,backbone}.py`；`SceneSplat` 预训练 PTv3（11 通道 → 768 维）`strict=True` 加载并前向通过；预缓存 50 `train` + 5 `val`（169 验证实例）ScanNet 3DGS 场景特征（~5s/场景） |
-| F2 前馈解码器与同域验证 | 未开始 | | |
+| F2 前馈解码器与同域验证 | 已完成（关口 F2） | 2026-12-22 | 实现 `GaussianInteractiveDecoder`（1.19M 参数，Opacity-Covariance 质量门控 + Super-Token 双向交叉注意力 + Modality Dropout `p=0.4`）；ScanNet `val`（5 场景 168 实例，20 epoch）单模型双模式达 **Pure-3D**: `NoC85=8.18 / mIoU@1=52.57% / mIoU@5=69.94%`（`14.05ms`），**2D-3D Guided**: `NoC85=5.73 / mIoU@1=74.19% / mIoU@5=81.63%`（`13.87ms`，较 Pure-3D `mIoU@1 +21.62pp / NoC85 -2.45`） |
 | F3 零样本跨域关口 | 未开始 | | |
 
 ## 关口记录

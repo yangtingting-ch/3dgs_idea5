@@ -293,3 +293,12 @@
 - 实现 `ifseg/feedforward/{__init__,dataset,backbone}.py`、`scripts/cache_scenesplat_feats.py` 与 `tests/test_f1_feedforward.py`。
 - **主干验证**（`scenesplat` conda 环境，GPU 4 `RTX 4090 D`）：严格加载（`strict=True`，0 缺失/多余键）`/data/ytt/Interactive3DGS/SceneSplat/checkpoint/lang-pretrain-concat-scan-ppv2-matt-mcmc-wo-normal-contrastive.pth`（11 通道 `color, opacity, quat, scale` → 768 维 L2 归一化特征），在 `val/scene0011_00`（`N=1,499,994 → M=188,850` 体素，`grid_size=0.02`）前向通过且全有限值。
 - **特征预缓存**：全部 **50 个 `train` + 5 个 `val`（共 169 个验证实例）** ScanNet MCMC 3DGS 场景已缓存至 `/data/ytt/idea5_cache/scenesplat_feats/{train,val}/*.pt`（总耗时 `7m18s`，约 `4–8s/场景`）。
+
+## 前馈式路线 — F2 解码器训练与同域验证（2026-12-22）
+
+- 实现 `ifseg/feedforward/decoder.py`（`GaussianInteractiveDecoder`，1,189,250 参数，Opacity-Covariance 质量门控 + `S<=2048` 3 层 Super-Token 双向交叉注意力）、`tests/test_f2_decoder.py` 与 `scripts/train_feedforward.py`（RITM/AGILE3D 风格 1–5 轮迭代点击采样 + 模拟局部视角含漂浮物噪声 2D 掩码 + Modality Dropout `p=0.4`）。
+- **单测与延迟**（GPU 2 `RTX 4090 D`）：`100k` 体素单次点击前向实测 **`17.08 ms`**（全有限值，反向传播通过）。
+- **ScanNet `val`（5 场景 168 有效实例，20 epoch，耗时 `27m42s`）**（`experiments/20261222_f2_decoder/metrics.json`）：
+  - **Pure-3D 模式（无 2D 掩码）**：`NoC@85 = 8.18`，`NoC@90 = 8.93`，`mIoU@1 / @3 / @5 = 52.57% / 64.54% / 69.94%`，解码延迟 P50 = `14.05 ms`。
+  - **2D-3D Guided 模式（带模拟噪声局部 2D 掩码）**：`NoC@85 = 5.73`，`NoC@90 = 7.60`，`mIoU@1 / @3 / @5 = 74.19% / 79.97% / 81.63%`，解码延迟 P50 = `13.87 ms`。
+  - **同模型双模式增益**：加入 2D 线索后 `NoC@85` 降低 `2.45` 次、`mIoU@1` 提升 `+21.62 pp`、`mIoU@5` 提升 `+11.69 pp`；且 20 epoch 末 loss 仍在下降（`0.9432 → 0.2197`），存在继续训练或扩展 3RScan 数据的空间。
