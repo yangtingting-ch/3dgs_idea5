@@ -28,8 +28,8 @@ class FeedForwardSessionCfg:
     mode: str = "guided2d"        # "pure3d" or "guided2d"
     topk: int = 16                # Top-K Gaussians per ray for 3D click hit & 2D mask projection
     mask_temp: float = 2.0        # SAM2 soft mask temperature
-    obs_half_mass: float = 0.05   # Soft observation confidence saturation: obs = v_tot / (v_tot + half_mass)
-    neg_patch_radius: int = 8     # Local negative patch radius when a view has only negative clicks
+    obs_half_mass: float = 0.25    # Per-view soft observation saturation: w_v = v_tot / (v_tot + half_mass)
+    neg_patch_radius: int = 12    # Local negative patch radius when a view has only negative clicks
     click_boost: float = 1.0      # Direct ray weight boost at clicked pixel
 
 
@@ -133,7 +133,7 @@ class FeedForward3DGSSession:
     def _predict_soft_mask(
         self, cam: Camera, pts: list[tuple[int, int]], lbls: list[int]
     ) -> tuple[Tensor, Tensor, float]:
-        """Predict 2D soft mask on ``cam`` with 3D-projected mask conditioning on subsequent views."""
+        """Predict 2D soft mask on ``cam`` without unstable 3D->2D mask_input feedback loops."""
         hw = scaled_hw(cam, self.downscale)
         device = self.gs.device
         if self._mask_predictor is not None:
@@ -141,26 +141,8 @@ class FeedForward3DGSSession:
             prob = prob.to(device=device, dtype=torch.float32)
             return prob, torch.ones_like(prob), float(conf)
 
-        has_3d = len(self._view_evidence) > 0 and float(self._scores.max().item()) > 0.5
-        prompt_pts = list(pts)
-        prompt_lbls = list(lbls)
-        mask_input = None
-
-        if has_3d:
-            cur_3d = self.render_mask(cam, downscale=self.downscale)
-            if int(cur_3d.sum().item()) >= 16:
-                cur_low = F.interpolate(
-                    cur_3d[None, None].float(), size=(256, 256), mode="bilinear", align_corners=False
-                )[0, 0]
-                mask_input = ((cur_low * 2.0 - 1.0) * 4.0).cpu().numpy()[None, :, :]
-                if not any(l == 1 for l in prompt_lbls):
-                    ys, xs = torch.where(cur_3d)
-                    cy = float(ys.float().mean().item()) * self.downscale
-                    cx = float(xs.float().mean().item()) * self.downscale
-                    prompt_pts.append((int(cx), int(cy)))
-                    prompt_lbls.append(1)
-
-        if not any(l == 1 for l in prompt_lbls):
+        # Negative-only view: only apply localized background suppression around negative clicks
+        if not any(l == 1 for l in lbls):
             prob = torch.zeros(hw, device=device, dtype=torch.float32)
             valid = torch.zeros(hw, device=device, dtype=torch.float32)
             r = self.cfg.neg_patch_radius
@@ -177,31 +159,47 @@ class FeedForward3DGSSession:
                 pred.set_image(img)
                 self._sam_embed_cam = cam.name
             masks, scores, low_res_logits = pred.predict(
-                point_coords=np.asarray(prompt_pts, dtype=np.float32),
-                point_labels=np.asarray(prompt_lbls, dtype=np.int32),
-                mask_input=mask_input,
-                multimask_output=(mask_input is None),
+                point_coords=np.asarray(pts, dtype=np.float32),
+                point_labels=np.asarray(lbls, dtype=np.int32),
+                multimask_output=True,
             )
+
         best = int(np.argmax(scores))
-        if has_3d and masks.shape[0] > 1:
+        # On a *different* view when 3D already exists, gently prefer masks consistent with 3D
+        other_views = [k for k in self._view_evidence.keys() if k != cam.name]
+        if other_views and masks.shape[0] > 1 and float(self._scores.max().item()) > 0.5:
             cur_3d = self.render_mask(cam, downscale=self.downscale).float()
-            best_score = -1.0
-            for mi in range(masks.shape[0]):
-                m_t = torch.from_numpy(masks[mi].astype(np.float32)).to(device=device)
-                if m_t.shape != hw:
-                    m_t = F.interpolate(m_t[None, None], size=hw, mode="nearest")[0, 0]
-                inter = float(((m_t > 0.5) & (cur_3d > 0.5)).sum().item())
-                union = float(((m_t > 0.5) | (cur_3d > 0.5)).sum().item())
-                iou_3d = inter / max(union, 1.0)
-                comb = 0.5 * iou_3d + 0.5 * float(np.clip(scores[mi], 0.0, 1.0))
-                if comb > best_score:
-                    best_score = comb
-                    best = mi
+            if float(cur_3d.sum().item()) >= 16.0:
+                best_score = -1.0
+                for mi in range(masks.shape[0]):
+                    m_t = torch.from_numpy(masks[mi].astype(np.float32)).to(device=device)
+                    if m_t.shape != hw:
+                        m_t = F.interpolate(m_t[None, None], size=hw, mode="nearest")[0, 0]
+                    inter = float(((m_t > 0.5) & (cur_3d > 0.5)).sum().item())
+                    union = float(((m_t > 0.5) | (cur_3d > 0.5)).sum().item())
+                    iou_3d = inter / max(union, 1.0)
+                    comb = 0.35 * iou_3d + 0.65 * float(np.clip(scores[mi], 0.0, 1.0))
+                    if comb > best_score:
+                        best_score = comb
+                        best = mi
+
         conf = float(np.clip(scores[best], 0.1, 1.0))
         logits_t = torch.from_numpy(low_res_logits[best].astype(np.float32)).to(device=device)
         prob_low = torch.sigmoid(logits_t / max(self.cfg.mask_temp, 1e-3))
-        prob = F.interpolate(prob_low[None, None], size=hw, mode="bilinear", align_corners=False)[0, 0]
-        return prob.clamp(0.0, 1.0), torch.ones_like(prob), conf
+        prob = F.interpolate(prob_low[None, None], size=hw, mode="bilinear", align_corners=False)[0, 0].clamp(0.0, 1.0)
+
+        # Collapse guard: if SAM2 collapses to near-empty despite positive clicks, restrict valid
+        # support to local click patches so all-zero background rays do not wipe out 3D state.
+        if float((prob > 0.5).sum().item()) < 16.0:
+            valid = torch.zeros(hw, device=device, dtype=torch.float32)
+            r = self.cfg.neg_patch_radius
+            for (x, y) in pts:
+                sx = int(max(0, min(hw[1] - 1, round(x / max(1, self.downscale)))))
+                sy = int(max(0, min(hw[0] - 1, round(y / max(1, self.downscale)))))
+                valid[max(0, sy - r) : min(hw[0], sy + r + 1), max(0, sx - r) : min(hw[1], sx + r + 1)] = 1.0
+            return prob, valid, conf
+
+        return prob, torch.ones_like(prob), conf
 
     @torch.no_grad()
     def _project_2d_to_voxels(
@@ -279,13 +277,19 @@ class FeedForward3DGSSession:
         has_2d = 0.0
         if self.cfg.mode == "guided2d":
             self._view_evidence[cam.name] = self._project_2d_to_voxels(cam, pts, lbls)
-            v_pos = sum(v[0] for v in self._view_evidence.values())
-            v_neg = sum(v[1] for v in self._view_evidence.values())
-            assert isinstance(v_pos, Tensor) and isinstance(v_neg, Tensor)
-            v_tot = v_pos + v_neg
-            obs = (v_tot / (v_tot + self.cfg.obs_half_mass)).clamp(0.0, 1.0)
-            p_raw = v_pos / v_tot.clamp_min(1e-6)
-            evidence_2d = torch.stack([p_raw * obs, (1.0 - p_raw) * obs, obs], dim=-1)
+            # Per-view bounded probability averaging (prevents cross-view background ray oversaturation)
+            w_sum = torch.zeros((self._M,), device=self.gs.device, dtype=torch.float32)
+            wp_sum = torch.zeros((self._M,), device=self.gs.device, dtype=torch.float32)
+            obs_max = torch.zeros((self._M,), device=self.gs.device, dtype=torch.float32)
+            for vp, vn in self._view_evidence.values():
+                vt = vp + vn
+                wv = (vt / (vt + self.cfg.obs_half_mass)).clamp(0.0, 1.0)
+                pv = vp / vt.clamp_min(1e-6)
+                wp_sum = wp_sum + wv * pv
+                w_sum = w_sum + wv
+                obs_max = torch.maximum(obs_max, wv)
+            p_raw = wp_sum / w_sum.clamp_min(1e-6)
+            evidence_2d = torch.stack([p_raw * obs_max, (1.0 - p_raw) * obs_max, obs_max], dim=-1)
             has_2d = 1.0
 
         prev = self._vox_probs if len(self._click_labels) > 1 else None

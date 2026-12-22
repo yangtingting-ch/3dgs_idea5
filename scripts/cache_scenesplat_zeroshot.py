@@ -16,14 +16,14 @@ from ifseg.feedforward.dataset import compute_gaussian_quality, gaussian_model_t
 from ifseg.gs.model import GaussianModel
 
 
-def _collect_test_gs_scenes(splits_path: str | Path) -> list[tuple[str, str]]:
-    """Return deduplicated ``(dataset, gs_scene_name)`` pairs for the frozen ``test`` split."""
+def _collect_gs_scenes(splits_path: str | Path, split: str = "test") -> list[tuple[str, str]]:
+    """Return deduplicated ``(dataset, gs_scene_name)`` pairs for ``split`` (``dev`` or ``test``)."""
     with open(splits_path, "r", encoding="utf-8") as f:
         splits = yaml.safe_load(f)
     seen: set[tuple[str, str]] = set()
     out: list[tuple[str, str]] = []
     for ds in ("spinnerf", "lerf_mask", "nvos"):
-        for name in splits[ds]["test"]:
+        for name in splits[ds][split]:
             gs_name = "horns" if (ds == "nvos" and name.startswith("horns")) else name
             key = (ds, gs_name)
             if key not in seen:
@@ -57,6 +57,7 @@ def _normalize_scene_scale(gs_dict: dict, target_diag: float = 4.0) -> tuple[dic
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--splits", default="configs/splits.yaml")
+    parser.add_argument("--split", default="test", choices=("dev", "test"))
     parser.add_argument("--gs-cache", default=None, help="Root of trained 3DGS checkpoints ($IFSEG_CACHE/gs)")
     parser.add_argument("--out-dir", default=None, help="Output cache dir ($IFSEG_CACHE/scenesplat_zeroshot)")
     parser.add_argument("--ckpt", default=str(DEFAULT_SCENESPLAT_CKPT))
@@ -71,8 +72,8 @@ def main() -> None:
     out_root = Path(args.out_dir) if args.out_dir else (cache_root / "scenesplat_zeroshot")
     out_root.mkdir(parents=True, exist_ok=True)
 
-    scenes = _collect_test_gs_scenes(args.splits)
-    print(f"Target zero-shot test 3DGS scenes: {len(scenes)}")
+    scenes = _collect_gs_scenes(args.splits, split=args.split)
+    print(f"Target zero-shot {args.split} 3DGS scenes: {len(scenes)}")
 
     backbone = SceneSplatBackbone(ckpt_path=args.ckpt, grid_size=args.grid_size, device="cuda")
     t_start = time.perf_counter()

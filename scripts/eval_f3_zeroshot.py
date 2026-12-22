@@ -80,6 +80,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--cfg", default="configs/default.yaml")
     parser.add_argument("--splits", default="configs/splits.yaml")
+    parser.add_argument("--split", default="test", choices=("dev", "test"))
     parser.add_argument("--decoder-ckpt", default="experiments/20261222_f2_decoder/best.pt")
     parser.add_argument("--vox-cache", default=None)
     parser.add_argument("--seeds", nargs="+", type=int, default=[0, 1, 2])
@@ -98,17 +99,17 @@ def main() -> None:
     methods = ("ff_pure3d", "ff_guided2d")
 
     results: dict = {
-        "split": "test",
+        "split": args.split,
         "decoder_ckpt": str(args.decoder_ckpt),
         "seeds": args.seeds,
         "multiview": {},
         "nvos": {},
     }
 
-    # 1. SPIn-NeRF test (7 scenes) & LERF-Mask test (2 scenes, 13 multi-view objects)
+    # 1. SPIn-NeRF & LERF-Mask
     for ds_name in ("spinnerf", "lerf_mask"):
         recs: dict[str, list[dict]] = {m: [] for m in methods}
-        for s_name in splits[ds_name]["test"]:
+        for s_name in splits[ds_name][args.split]:
             ckpt_p = ckpt_dir / f"{ds_name}_{s_name}.json"
             if ckpt_p.exists():
                 cached = json.loads(ckpt_p.read_text(encoding="utf-8"))
@@ -178,9 +179,9 @@ def main() -> None:
             "records": recs,
         }
 
-    # 2. NVOS test (6 objects)
+    # 2. NVOS
     nvos_recs: dict[str, list[dict]] = {m: [] for m in methods}
-    for s_name in splits["nvos"]["test"]:
+    for s_name in splits["nvos"][args.split]:
         ckpt_p = ckpt_dir / f"nvos_{s_name}.json"
         if ckpt_p.exists():
             cached = json.loads(ckpt_p.read_text(encoding="utf-8"))

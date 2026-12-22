@@ -75,9 +75,14 @@ def _simulate_partial_noisy_2d_evidence(
     floater_leak = near_bg & (opacity < 0.35)
     p_fg = torch.where(floater_leak, torch.full_like(p_fg, float(rng.uniform(0.55, 0.85))), p_fg)
 
-    # Random edge dropout on observed foreground
-    drop_mask = (torch.rand((M,), device=device) < float(rng.uniform(0.05, 0.20))) & (gt > 0.5)
-    p_fg = torch.where(drop_mask, torch.full_like(p_fg, 0.2), p_fg)
+    # Random edge dropout on observed foreground (plus occasional heavy under-segmentation so
+    # the decoder learns not to collapse when a real SAM2 2D mask misses part of the object).
+    if rng.random() < 0.20:
+        drop_p = float(rng.uniform(0.40, 0.80))
+    else:
+        drop_p = float(rng.uniform(0.05, 0.20))
+    drop_mask = (torch.rand((M,), device=device) < drop_p) & (gt > 0.5)
+    p_fg = torch.where(drop_mask, torch.full_like(p_fg, 0.15), p_fg)
 
     # Smooth toward [0.05, 0.95] and zero out unobserved voxels
     p_fg = (p_fg * 0.9 + 0.05) * obs
@@ -266,7 +271,7 @@ def main() -> None:
                 ev2d = _simulate_partial_noisy_2d_evidence(coord, gt, qual[:, 0], rng) if use_2d else None
                 has_2d = 1.0 if use_2d else 0.0
 
-                n_rounds = int(rng.integers(1, 6))  # 1..5 interactive rounds
+                n_rounds = int(rng.integers(1, 9))  # 1..8 interactive rounds
                 click_ids: list[int] = []
                 click_lbls: list[int] = []
                 prev_mask: Tensor | None = None
@@ -313,7 +318,7 @@ def main() -> None:
         mean_loss = float(np.mean(ep_losses))
         dt = time.perf_counter() - t_ep
 
-        if epoch in (1, 5, 10, 15, args.epochs):
+        if epoch == 1 or epoch % 5 == 0 or epoch == args.epochs:
             val_3d = evaluate_val(model, val_scenes, mode="pure3d", max_clicks=10, seed=0)
             val_2d3d = evaluate_val(model, val_scenes, mode="guided2d", max_clicks=10, seed=0)
             score = 0.5 * val_3d["mIoU@5"] + 0.5 * val_2d3d["mIoU@5"]
