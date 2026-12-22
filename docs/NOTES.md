@@ -302,3 +302,15 @@
   - **Pure-3D 模式（无 2D 掩码）**：`NoC@85 = 8.18`，`NoC@90 = 8.93`，`mIoU@1 / @3 / @5 = 52.57% / 64.54% / 69.94%`，解码延迟 P50 = `14.05 ms`。
   - **2D-3D Guided 模式（带模拟噪声局部 2D 掩码）**：`NoC@85 = 5.73`，`NoC@90 = 7.60`，`mIoU@1 / @3 / @5 = 74.19% / 79.97% / 81.63%`，解码延迟 P50 = `13.87 ms`。
   - **同模型双模式增益**：加入 2D 线索后 `NoC@85` 降低 `2.45` 次、`mIoU@1` 提升 `+21.62 pp`、`mIoU@5` 提升 `+11.69 pp`；且 20 epoch 末 loss 仍在下降（`0.9432 → 0.2197`），存在继续训练或扩展 3RScan 数据的空间。
+
+## 前馈式路线 — F3 零样本跨域关口评测（2026-12-22）
+
+- **产物与单测**：[scripts/cache_scenesplat_zeroshot.py](scripts/cache_scenesplat_zeroshot.py)、[ifseg/feedforward/session.py](ifseg/feedforward/session.py)、[tests/test_f3_session.py](tests/test_f3_session.py)（`1 passed`）、[scripts/eval_f3_zeroshot.py](scripts/eval_f3_zeroshot.py)、`experiments/20261222_f3_zeroshot/table_f3.{md,csv}`。
+- **零样本特征缓存**：14 个冻结 `test` 3DGS 场景按 `opacity > 0.1` 的 10%–90% 包围盒对角线归一化至 `4.0m` 并截断极远天空离群高斯至 `[-50, 50]m`，全部 14 场景 `SceneSplat` 编码共耗时 `116.0s`（`M = 181k–288k` 体素，单场景 `4.5–17.7s`）。
+- **冻结 B4 `test` 集（26 对象，3-seed `[0,1,2]`）零样本结果**（仅在 ScanNet 50 场景训练，零微调）：
+  - `SPIn-NeRF (n=7)`：`ff_pure3d` NoC85=`14.95` / mIoU@1=`50.84%` / mIoU@5=`75.91%` / BIoU=`11.98%` / P50=`36.4ms`（`mIoU@5` 与 `BIoU` 均超 B4 `FlashSplat` `67.65%/4.82%`、`LUDVIGOfficial` `60.60%/7.56%`、`SAM2Prop` `58.82%/4.24%`，且快 `11×–147×`）；`ff_guided2d` NoC85=`18.67` / mIoU@1=`53.72%` / mIoU@3=`64.12%` / mIoU@5=`65.03%` / BIoU=`2.57%` / P50=`77.9ms`。
+  - `LERF-Mask (n=13)`：`ff_pure3d` NoC85=`15.46` / mIoU@1=`10.34%` / mIoU@5=`42.34%` / BIoU=`30.32%` / P50=`35.1ms`；`ff_guided2d` NoC85=`18.21` / mIoU@1=`53.02%`（较 Pure-3D **`+42.68 pp`**）/ mIoU@5=`50.43%` / BIoU=`20.28%` / P50=`66.4ms`。
+  - `NVOS (n=6)`：`ff_pure3d` mIoU=`75.12%` / PixelAcc=`96.01%` / BIoU=`21.94%` / P50=`26.9ms`（超 `FlashSplat` `69.52% / 16.37%`；单场景 `fortress 95.05%`、`horns_left 90.13%`、`trex 85.53%`）；`ff_guided2d` mIoU=`41.97%` / PixelAcc=`91.16%` / BIoU=`7.08%` / P50=`60.6ms`。
+- **关键根因诊断（`ff_guided2d` 首击暴涨但多击塌陷）**：
+  1. **多视角负射线过饱和**：跨视角累加背景射线时 `v_neg >> v_pos`，导致边界与半遮挡体素 `p_raw → 0, obs → 1`，强训练权重下解码器将整块物体判为背景（如 `NVOS/trex` `85.53% → 1.68%`、`red toy chair` `mIoU@1 72.6% → mIoU@5 46.1%`）；
+  2. **训练-推理多击分布失配**：F2 训练仅采样 `1–5` 击且 2D 证据固定为单视角，而 `test` 跑 20 击（NVOS 同视图 10 正 + 10 负），且 3D 反馈给 SAM2 的 `mask_input` 在小物体/负击多时易引起 SAM2 塌缩并污染 `v_neg`。
