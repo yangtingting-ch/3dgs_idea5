@@ -287,3 +287,9 @@
   - `experiments/20261220_b5_paper/paper_final.{md,tex}`（表 1 主实验、表 2 配对 Wilcoxon 检验、表 3 100-click 分项延迟、表 4 C1' EM T-sweep、表 5 自洽性检查）。
   - `experiments/20261220_b5_paper/figs/{noc_curves_test.png,ablation_bars_test.png,latency_breakdown.png}`。
   - `experiments/20261220_b5_paper/viewer_demo.mp4`（58 帧，504×283 @ 10fps，1.3 MB）。
+
+## 前馈式路线 — F1 数据与 SceneSplat 主干打通（2026-12-22）
+
+- 实现 `ifseg/feedforward/{__init__,dataset,backbone}.py`、`scripts/cache_scenesplat_feats.py` 与 `tests/test_f1_feedforward.py`。
+- **主干验证**（`scenesplat` conda 环境，GPU 4 `RTX 4090 D`）：严格加载（`strict=True`，0 缺失/多余键）`/data/ytt/Interactive3DGS/SceneSplat/checkpoint/lang-pretrain-concat-scan-ppv2-matt-mcmc-wo-normal-contrastive.pth`（11 通道 `color, opacity, quat, scale` → 768 维 L2 归一化特征），在 `val/scene0011_00`（`N=1,499,994 → M=188,850` 体素，`grid_size=0.02`）前向通过且全有限值。
+- **特征预缓存**：全部 **50 个 `train` + 5 个 `val`（共 169 个验证实例）** ScanNet MCMC 3DGS 场景已缓存至 `/data/ytt/idea5_cache/scenesplat_feats/{train,val}/*.pt`（总耗时 `7m18s`，约 `4–8s/场景`）。

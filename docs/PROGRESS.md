@@ -24,6 +24,14 @@
 | B4 完整基准与严格延迟测量 | 已完成（关口 B4 冻结） | 2026-12-20 | 封闭 `test` 集 26 对象一次性评测完成并冻结（`experiments/20261220_b4_test/table_test.{md,csv}`）：`ours_b3` 在 `LERF-Mask` 达 `NoC85=5.18 / mIoU@1=75.50% / mIoU@5=82.21%`（vs `FlashSplat` `p=0.0061`）、`NVOS` 达 `89.11% / Acc=98.50%`（vs `FlashSplat` `p=0.0312`，超 `SAM2Prop` `+7.49pp`）、`SPIn-NeRF` 达 `NoC85=8.67 / BIoU=12.87%`（vs `FlashSplat`/`SAM2Prop` `p=0.0156`），速度比 `SAM2Prop` 快 ~27–52×；同卵物体失败率 `0/4 (0.0%)` |
 | B5 写作与演示 | 已完成 | 2026-12-20 | 由冻结 JSON 自动生成最终论文汇总（`experiments/20261220_b5_paper/paper_final.{md,tex}`）、3 张终稿图表（`figs/{noc_curves_test,ablation_bars_test,latency_breakdown}.png`）与交互演示视频 `viewer_demo.mp4`（58 帧，504×283@10fps） |
 
+## 前馈式 2D-3D 交互 3DGS 分割路线（`docs/DESIGN_FEEDFORWARD.md`，2026-12-22 确认）
+
+| 阶段 | 状态 | 完成日期 | 关键结果 / 产物 |
+|---|---|---|---|
+| F1 数据与主干打通 | 已完成（关口 F1） | 2026-12-22 | 实现 `ifseg/feedforward/{dataset,backbone}.py`；`SceneSplat` 预训练 PTv3（11 通道 → 768 维）`strict=True` 加载并前向通过；预缓存 50 `train` + 5 `val`（169 验证实例）ScanNet 3DGS 场景特征（~5s/场景） |
+| F2 前馈解码器与同域验证 | 未开始 | | |
+| F3 零样本跨域关口 | 未开始 | | |
+
 ## 关口记录
 
 - **日期与产物**：2026-12-15，报告见 `experiments/20261215_gate/report.md`（图表：`gate_probe_bars.png`、`gate_sweep_heatmap.png`），GPU：`NVIDIA GeForce RTX 4090`。
