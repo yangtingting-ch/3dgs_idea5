@@ -314,3 +314,20 @@
 - **关键根因诊断（`ff_guided2d` 首击暴涨但多击塌陷）**：
   1. **多视角负射线过饱和**：跨视角累加背景射线时 `v_neg >> v_pos`，导致边界与半遮挡体素 `p_raw → 0, obs → 1`，强训练权重下解码器将整块物体判为背景（如 `NVOS/trex` `85.53% → 1.68%`、`red toy chair` `mIoU@1 72.6% → mIoU@5 46.1%`）；
   2. **训练-推理多击分布失配**：F2 训练仅采样 `1–5` 击且 2D 证据固定为单视角，而 `test` 跑 20 击（NVOS 同视图 10 正 + 10 负），且 3D 反馈给 SAM2 的 `mask_input` 在小物体/负击多时易引起 SAM2 塌缩并污染 `v_neg`。
+
+## 前馈式路线 — F4 多击 2D-3D 融合修复、40-epoch 训练与冻结 `test` 复测（2026-12-22）
+
+- **诊断与方法修复**（严格在 `dev` 集 6 场景验证，`7f4517d` → `f3df064` → `4d89c39`）：
+  1. 定位到体素代表高斯中位透明度仅 `0.097` 误触发质量门控漂浮物抑制，改为 `scatter_reduce(amax)` 聚合体素最大透明度；
+  2. 改用锐利 SAM2 掩码 `[0.05, 0.95]` + 前表面射线筛选（`wc >= 0.05`）+ 分视角有界概率平均，消除跨视角负射线过饱和；
+  3. 限制后续纠错视角仅累加预测前景掩码与负点击局部邻域，防止局部角点掩码抹除首视角主体。
+  - `dev` 集验证（1-seed）：`SPIn-NeRF dev` `ff_guided2d` `mIoU@5` 由 `30.83%` 升至 **`82.48%`**（`49.6ms`），`NVOS dev` 由 `3.55%` 升至 **`59.40%`**，三个基准上 `ff_guided2d` 全部稳定优于 `ff_pure3d`。
+- **ScanNet `val`（168 实例）40-epoch 训练与消融**（`experiments/20261222_f4_{decoder,nogate}/metrics.json`）：
+  - `f4_decoder`（40 epochs，`1–8` 轮点击 + 20% 2D 欠分割噪声，`use_quality_gate=True`）：
+    - **2D-3D Guided**：`NoC@85 = 4.18`、`NoC@90 = 5.67`、`mIoU@1 / @3 / @5 = 79.37% / 85.00% / 86.33%`（`17.8 ms`）；
+    - **Pure-3D**：`NoC@85 = 7.87`、`NoC@90 = 8.65`、`mIoU@1 / @3 / @5 = 58.12% / 67.02% / 71.00%`（`19.2 ms`）。
+  - `f4_nogate` 消融（20 epochs，`--no-quality-gate`）：`Pure-3D mIoU@5 = 69.04%`，`2D-3D Guided NoC@85 = 5.41 / mIoU@1 = 73.76% / mIoU@5 = 82.90%`（与同 20-epoch 余弦退火的 `f2_decoder` `81.63%` 接近，诚实记录：ScanNet 同域上质量门控本身增益有限，主要提升来自 1–8 轮多击鲁棒训练与 40 epoch 收敛）。
+- **冻结 B4 `test` 集（26 对象，3-seed）一次性零样本复测**（`experiments/20261222_f4_test/table_f4.{md,csv}`）：
+  - `SPIn-NeRF (n=7)`：`ff_pure3d` NoC85=`13.29` / **NoC90=`17.19`** / **mIoU@5=`78.58%`** / **BIoU=`14.11%`** / P50=`33.2ms`（`NoC90 / mIoU@5 / BIoU` 超越含 `ours_b3` 在内的所有免训练基线）；`ff_guided2d` NoC85=`12.00`（较 F3 `-6.67`）/ mIoU@1=`59.31%` / mIoU@3=`75.98%`（超 `FlashSplat`/`LUDVIG`/`SAM2Prop`）/ mIoU@5=`71.94%` / BIoU=`8.65%` / P50=`59.6ms`。
+  - `LERF-Mask (n=13)`：`ff_guided2d` NoC85=`16.03`（较 F3 `-2.18`）/ mIoU@1=`45.49%` / mIoU@5=`55.16%`（较 `ff_pure3d` `32.31%` **`+22.85pp`**，超 `LUDVIGOfficial` `53.33%`）/ BIoU=`25.58%` / P50=`75.0ms`。
+  - `NVOS (n=6)`：`ff_guided2d` **mIoU=`71.95%`**（较 F3 `41.97%` **`+29.98pp`**，超 `FlashSplat` `69.52%` 及 `ff_pure3d` `61.79%`）/ PixelAcc=`95.99%` / BIoU=`12.80%`（单场景 `horns_left 90.79%`、`fortress 88.43%`、`leaves 87.57%`）。
