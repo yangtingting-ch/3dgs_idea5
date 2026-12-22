@@ -41,12 +41,15 @@ def _normalize_scene_scale(gs_dict: dict, target_diag: float = 4.0) -> tuple[dic
         core = coord
     c_np = core.numpy()
     p10, p90 = np.percentile(c_np, [10, 90], axis=0)
+    center = torch.from_numpy(np.median(c_np, axis=0).astype(np.float32)).reshape(1, 3)
     raw_diag = float(np.linalg.norm(p90 - p10))
     scale_factor = float(target_diag / max(raw_diag, 1e-3))
 
     out = dict(gs_dict)
-    out["coord"] = coord * scale_factor
-    out["scale"] = (gs_dict["scale"] * scale_factor).clamp_min(1e-5)
+    # Clamp extreme sky/infinity outlier Gaussians (>50m from 4m foreground center) so PTv3
+    # serialization depth stays well below the 63-bit integer limit.
+    out["coord"] = ((coord - center) * scale_factor).clamp(-50.0, 50.0)
+    out["scale"] = (gs_dict["scale"] * scale_factor).clamp(1e-5, 5.0)
     out["quality"] = compute_gaussian_quality(out["opacity"], out["scale"])
     return out, raw_diag, scale_factor
 
