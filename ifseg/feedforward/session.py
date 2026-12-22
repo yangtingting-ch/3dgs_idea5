@@ -84,7 +84,8 @@ class FeedForward3DGSSession:
         ck = torch.load(str(ckpt_path), map_location="cpu", weights_only=False)
         dcfg = DecoderCfg(**ck["cfg"]) if "cfg" in ck else DecoderCfg()
         dec = GaussianInteractiveDecoder(dcfg).to(device)
-        dec.load_state_dict(ck["model"], strict=True)
+        sd = ck.get("state_dict", ck.get("model", ck))
+        dec.load_state_dict(sd, strict=True)
         dec.eval()
         return dec
 
