@@ -12,7 +12,7 @@ import torch.nn.functional as F
 from PIL import Image
 from torch import Tensor
 
-from ifseg.cuda.topk import topk_crop, topk_weights
+from ifseg.cuda.topk import topk_weights
 from ifseg.data.base import Camera, Scene
 from ifseg.feedforward.decoder import DecoderCfg, GaussianInteractiveDecoder, build_super_tokens
 from ifseg.gs.accumulate import scaled_hw
@@ -118,16 +118,9 @@ class FeedForward3DGSSession:
         sx = int(max(0, min(hw[1] - 1, round(x / max(1, self.downscale)))))
         sy = int(max(0, min(hw[0] - 1, round(y / max(1, self.downscale)))))
 
-        if self.cfg.mode == "pure3d" and cam.name not in self._view_topk_cache:
-            tk = topk_crop(self.gs, cam, (sx, sy), radius=1, K=self.cfg.topk, downscale=self.downscale)
-            cy = tk.ids.shape[0] // 2
-            cx = tk.ids.shape[1] // 2
-            ic = tk.ids[cy, cx].to(dtype=torch.long)
-            wc = tk.ws[cy, cx].to(dtype=torch.float32)
-        else:
-            ids, ws = self._get_view_topk(cam)
-            ic = ids[sy, sx]
-            wc = ws[sy, sx]
+        ids, ws = self._get_view_topk(cam)
+        ic = ids[sy, sx]
+        wc = ws[sy, sx]
 
         valid = (ic >= 0) & (wc > 1e-7)
         if valid.any():
