@@ -207,6 +207,20 @@ class FeedForward3DGSSession:
                 valid[max(0, sy - r) : min(hw[0], sy + r + 1), max(0, sx - r) : min(hw[1], sx + r + 1)] = 1.0
             return prob, valid, conf
 
+        # On subsequent corrective views (when an anchor view already exists), a single error click
+        # on a corner often makes SAM2 segment only a subpart. Restricting valid support to the
+        # predicted foreground mask plus local negative-click patches prevents corrective views
+        # from erasing already-segmented parts of the object.
+        if other_views:
+            valid = (m_bin > 0.5).float()
+            r = self.cfg.neg_patch_radius
+            for (x, y), l in zip(pts, lbls):
+                if l == 0:
+                    sx = int(max(0, min(hw[1] - 1, round(x / max(1, self.downscale)))))
+                    sy = int(max(0, min(hw[0] - 1, round(y / max(1, self.downscale)))))
+                    valid[max(0, sy - r) : min(hw[0], sy + r + 1), max(0, sx - r) : min(hw[1], sx + r + 1)] = 1.0
+            return prob, valid, conf
+
         return prob, torch.ones_like(prob), conf
 
     @torch.no_grad()
